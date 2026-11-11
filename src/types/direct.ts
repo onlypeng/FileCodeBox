@@ -252,7 +252,7 @@ export interface DirectWSMessage {
   // TURN 凭据（加入房间后服务端下发；公共配置接口已剥离凭据）
   servers?: Array<{ urls: string; username?: string; credential?: string }>
   // 房间文件缓存（cache_enabled）
-  files?: Array<{ transfer_id?: string; file_name?: string; file_size?: number; holders?: string[]; holder_names?: string[] }>
+  files?: Array<{ transfer_id?: string; file_name?: string; file_size?: number; holders?: string[]; holder_names?: string[]; server_cached?: boolean; download_url?: string; file_hash?: string }>
   holder_id?: string
   holder_nickname?: string
   /** room_cache_added：已落盘到服务器的缓存文件完整信息 */

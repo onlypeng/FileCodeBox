@@ -1406,7 +1406,13 @@ export default {
       declined: '已拒绝',
       canceled: '已取消',
       failed: '失败',
-      hashMismatch: '完整性校验失败'
+      hashMismatch: '完整性校验失败',
+      receiving: '正在接收',
+      receiveConfirm: '{sender} 想向你发送文件「{name}」（{size}），是否接收？',
+      lateDownloadTitle: '房间已有共享文件',
+      lateDownloadPrompt: '检测到房间已有文件「{name}」，是否现在下载？',
+      lateDownloadToggle: '后进房间时提示下载已有文件',
+      noSource: '暂无可用的下载来源，请等待成员上线或文件缓存到服务器',
     },
     bubble: {
       copy: '复制',

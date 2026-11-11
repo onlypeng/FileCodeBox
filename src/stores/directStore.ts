@@ -25,7 +25,9 @@ import type {
 } from '@/types/direct'
 
 const MAX_ITEMS = 300 // 内存中最多保留的聊天流条目
-const OPFS_MIN_SIZE = 4 * 1024 * 1024 // 超过 4MB 的文件走 OPFS 流式落盘，避免内存翻倍
+// 所有接收统一走 OPFS 流式落盘：小文件过去用 new Blob(chunks) 整文件拼接，
+// 与大文件"禁止一次性载入内存"的要求冲突。OPFS 不可用时才回退内存累积。
+const OPFS_MIN_SIZE = 0
 
 /** 文件条目上的内部字段（非响应式，仅内部读写） */
 interface InternalFileItem {
@@ -312,11 +314,15 @@ export const useDirectStore = defineStore('direct', () => {
     if (exists) return
 
     // 服务器会把上传广播发给房间内所有人（含上传者自己）。
-    // 上传者收到自己那条时，必须呈现为「自己发出的文件」，
-    // 否则会走接收分支、给发送方显示本应只属于接收方的「接受」按钮。
-    const isMine = !!entry.owner_id && entry.owner_id === myClientId.value
+    // client_id 断线重连后会被服务端重新签发，只看 myClientId 会把上传者
+    // 误判成接收方并给自己弹「接受/拒绝」；持久 id 作为兜底。
+    const persistedId = readPreference(STORAGE_KEYS.DIRECT_CLIENT_ID, '')
+    const isMine = !!entry.owner_id &&
+      (entry.owner_id === myClientId.value || entry.owner_id === persistedId)
+    // id 统一为 transfer_id：过去用 `cache-${tid}`，与 onFileOffer 的 id 不同，
+    // 同一文件会同时出现两张待确认卡片（重复弹窗/重复下载）。
     items.value.push({
-      id: `cache-${entry.transfer_id}`,
+      id: entry.transfer_id,
       kind: 'file',
       sender: isMine ? myNickname() : entry.uploader_name || '成员',
       isSelf: isMine,
@@ -833,6 +839,7 @@ export const useDirectStore = defineStore('direct', () => {
     const p: ProgressEntry = prev || { bytes: 0, tickBytes: 0, tickTs: now, uiTs: 0, speed: 0 }
     if (abs < p.bytes) return p.bytes
     p.bytes = abs
+    progressMap.set(transferId, p)
     if (now - p.uiTs >= 100) {
       const elapsed = now - p.tickTs
       if (elapsed > 0 && abs >= p.tickBytes) {
@@ -845,6 +852,50 @@ export const useDirectStore = defineStore('direct', () => {
       applyProgressToItem(transferId, p)
     }
     return p.bytes
+  }
+
+  /** 每个接收者开始前重置进度：旧实现多接收者共用同一 progressMap 条目，
+   *  第二个人从 chunkSize 起的所有更新都被 `abs < p.bytes` 丢弃，进度条卡在 100%。 */
+  function resetProgress(transferId: string) {
+    progressMap.delete(transferId)
+    const item = items.value.find((it) => it.kind === 'file' && it.id === transferId)
+    if (item) {
+      item.transferred = 0
+      item.speed = undefined
+      item.eta = undefined
+    }
+  }
+
+  /** 把流式落盘得到的 OPFS 句柄登记为本地持有，不产生整文件 Blob */
+  function attachOpfsHold(
+    entry: { transfer_id: string; file_name: string; file_size: number; sender?: string; ts?: number },
+    handle: FileSystemFileHandle
+  ) {
+    const tid = entry.transfer_id
+    if (!tid) return
+    let target = items.value.find(
+      (it) => it.kind === 'file' && it.transferId === tid
+    ) as (DirectChatItem & InternalFileItem) | undefined
+    if (!target) {
+      target = {
+        id: tid,
+        kind: 'file',
+        sender: entry.sender || '',
+        isSelf: false,
+        ts: entry.ts || Date.now(),
+        transferId: tid,
+        fileName: entry.file_name,
+        fileSize: entry.file_size,
+        fileDirection: 'incoming',
+        fileStatus: 'done',
+        transferred: entry.file_size,
+      } as DirectChatItem & InternalFileItem
+      items.value.push(target)
+      trimItems()
+    }
+    target._opfsHandle = handle
+    target._blob = undefined
+    target.fileStatus = 'done'
   }
 
   // ==================== 文件：发送侧 ====================
@@ -1666,6 +1717,8 @@ export const useDirectStore = defineStore('direct', () => {
     failIncomingFile,
     consumeIncomingBlob,
     registerDownloadedFile,
+    attachOpfsHold,
+    resetProgress,
     restoreOpfsHolds,
     getFileItem,
     mediaStreamFromIds,

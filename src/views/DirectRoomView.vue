@@ -86,6 +86,14 @@
         </button>
 
         <button
+          type="button"
+          @click="promptLateDownload = !promptLateDownload"
+          class="p-2 rounded-lg transition-colors shrink-0 text-[10px] font-medium"
+          :class="[promptLateDownload ? 'text-indigo-500' : (isDarkMode ? 'text-gray-400 hover:bg-gray-800' : 'text-gray-500 hover:bg-gray-100')]"
+          :title="t('direct.file.lateDownloadToggle')"
+        >{{ promptLateDownload ? '提示下载' : '静默' }}</button>
+
+        <button
           @click="showShare = true"
           class="p-2 rounded-lg transition-colors shrink-0"
           :class="[isDarkMode ? 'text-gray-400 hover:text-indigo-400 hover:bg-gray-800' : 'text-gray-500 hover:text-indigo-600 hover:bg-gray-100']"
@@ -1074,6 +1082,9 @@ import { STORAGE_KEYS } from '@/constants'
 import { buildAbsoluteUrl, buildAppUrl } from '@/utils/share-url'
 import { DirectService } from '@/services'
 import { downloadBlob } from '@/utils/download-action'
+import { streamResponseToOpfs, fileFromOpfs, supportsOpfs } from '@/utils/direct-stream'
+import { createReceiveFlow, resolveSource, readPromptLateDownload, writePromptLateDownload } from '@/composables/direct/receiveFlow'
+import { useConfirmStore } from '@/stores/confirmStore'
 import { readPreference, writePreference } from '@/utils/preference-storage'
 import type { DirectChatItem, RoomCacheRow } from '@/types/direct'
 
@@ -1092,6 +1103,12 @@ const alertStore = useAlertStore()
 const fileDataStore = useFileDataStore()
 const connection = useDirectConnection()
 const { isConnected } = connection
+const confirmStore = useConfirmStore()
+/** 按 (transfer_id, client_id) 独立记账；避免重复弹窗、重复下载与多接收者进度串台 */
+const receiveFlow = createReceiveFlow()
+/** 后进用户提示下载的访客本地开关（默认开；不经过后端配置） */
+const promptLateDownload = ref(readPromptLateDownload())
+watch(promptLateDownload, (v) => writePromptLateDownload(v))
 
 // ==================== 房间缓存文件（独立入口，不再混在消息流里） ====================
 const showCache = ref(false)
@@ -1332,7 +1349,10 @@ watch(
 )
 /** 判断文件能否缓存到服务器：后台总开关 + 单文件大小上限（超限只能 P2P 直传） */
 function canCacheFile(file: File): boolean {
+  // 后台总开关 + 房间级开关都要开：创建房间默认 cache_enabled=false，
+  // 过去只看总开关（默认 1），导致"未开启缓存"的房间仍偷偷上传服务器。
   if (Number(config.value.roomCacheEnabled) === 0) return false
+  if (!directStore.activeRoom?.cache_enabled) return false
   const limitMb = Number(config.value.roomCacheMaxSize) || 0
   return limitMb === 0 || file.size <= limitMb * 1024 * 1024
 }
@@ -1356,29 +1376,35 @@ function sendFiles(files: File[]) {
   if (files.length === 0) return
 
   const hasPeer = directStore.onlineCount >= 2
-  // 定向发送：指定了成员就只投递给他，否则沿用房间全体（广播）语义
   const targets = sendTarget.value ? [sendTarget.value] : undefined
+  // 两种模式互斥：
+  // - 未开服务缓存：不上传服务器，逐个向在线成员定向 offer，各自弹「是否接收」，
+  //   确认后才传输并在各自浏览器本地缓存。
+  // - 开服务缓存：自动落盘服务器（在线成员不再被逐一确认打扰），
+  //   后进用户按本地开关提示下载，并优先从已下载的在线成员 P2P 借用。
+  const serverCacheOn =
+    Number(config.value.roomCacheEnabled) !== 0 && !!directStore.activeRoom?.cache_enabled
 
   for (const file of files) {
-    const cacheable = canCacheFile(file)
+    const cacheable = serverCacheOn && canCacheFile(file)
     if (!hasPeer && !cacheable) {
-      // 既不能缓存、又没有其他人在线：文件无处可去
       alertStore.showAlert(t('direct.cache.blockedNoPeer'), 'warning')
       continue
     }
 
-    // 1) 先在本地把消息条目建好。文件消息的先后顺序 = 用户点发送的时刻，
-    //    不会因为"服务器上传是异步的"而插到后面聊天的后头
-    //    （之前是在上传完成回调里才插入，导致 aaaaa/bbbbb/文件/cccc 变成 aaaaa/bbbbb/cccc/文件）。
     const transferId = `tf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     directStore.offerFileWithId(file, transferId)
 
-    // 2) 有其他人 → 用同一 transfer_id 补发 P2P 直传信令
     if (hasPeer) {
-      connection.offerExistingFile(transferId, file, targets)
+      const offerTargets = !serverCacheOn
+        ? (targets || directStore.members
+            .map((m) => m.client_id)
+            .filter((id) => !!id && id !== directStore.myClientId &&
+              !receiveFlow.isDone(transferId, id)))
+        : targets
+      connection.offerExistingFile(transferId, file, offerTargets)
     }
 
-    // 3) 同时缓存到服务器：新成员加入 / 发送方离线时仍可取到
     if (cacheable) {
       void cacheFileToServer(file, transferId)
     }
@@ -1450,21 +1476,28 @@ const fetchCachedFile = async (cf: {
   file_size: number
   holders: string[]
   server_cached?: boolean
+  download_url?: string
   /** 服务端下发的整文件哈希，多源合并后用于校验内容完整性 */
   file_hash?: string
 }) => {
-  // 服务器上已有缓存 → 直接下载，不依赖任何成员在线
-  // （此前先判在线来源，导致"点下载却说暂无可用的在线缓存来源"）
-  if (cf.server_cached) {
-    window.open(cache.downloadUrl(cf as never), '_blank')
-    return
-  }
+  // 去重：旧实现 cacheRequested 只写不读，重复触发会重复发请求 / 重复下载
+  if (cacheRequested.value.has(cf.transfer_id) ||
+      receiveFlow.isDone(cf.transfer_id, directStore.myClientId)) return
   const myId = directStore.myClientId
-  const online = (cf.holders || []).filter((h) => h && h !== myId && directStore.members.some((m) => m.client_id === h))
+  // holders 是静态 client_id 列表，必须与当前在线快照求交；离线持有者不能提供资源
+  const online = (cf.holders || []).filter(
+    (h) => h && h !== myId && directStore.members.some((m) => m.client_id === h)
+  )
+  // 优先级：在线且已下载的成员（P2P）> 服务端缓存 > 无源
   if (online.length === 0) {
-    alertStore.showAlert(t('direct.room.roomCacheNoSource'), 'warning')
+    if (cf.server_cached || cf.download_url) {
+      void downloadAndHoldFile(cf)
+      return
+    }
+    alertStore.showAlert(t('direct.file.noSource'), 'warning')
     return
   }
+  receiveFlow.setPhase(cf.transfer_id, online[0], 'downloading')
   cacheRequested.value = new Set([...cacheRequested.value, cf.transfer_id])
   const size = Number(cf.file_size) || 0
   const K = online.length >= 2 && size >= 2 * 1024 * 1024 ? Math.min(online.length, 3) : 1
@@ -2396,6 +2429,9 @@ watch(
   (ids) => {
     if (!ids) return
     for (const id of ids.split('|')) {
+      // 旧实现每次有任一新 failed 条目都对全部历史 failed 重跑回退（断线风暴）
+      if (receiveFlow.hasFallback(id)) continue
+      receiveFlow.markFallback(id)
       void fallbackToCacheOrServer(id)
     }
   }
@@ -2406,6 +2442,13 @@ const handleDecline = (transferId: string) => {
 }
 
 const handleCancelOutgoing = (transferId: string) => {
+  const item = directStore.getFileItem(transferId)
+  if (item && item.fileDirection === 'incoming') {
+    // 已缓存卡片把「拒绝」绑到 cancel，但 cancelOutgoing 对 incoming 直接 return，
+    // 点了对面毫无反应。这里改走接收侧拒绝。
+    connection.respondFileOffer(transferId, false)
+    return
+  }
   connection.cancelOutgoing(transferId)
 }
 
@@ -2426,6 +2469,72 @@ watch(
         handleSaveIncoming(it.id)
         alertStore.showAlert(t('direct.room.received', { name: it.fileName }), 'success')
       }
+    }
+  }
+)
+
+// 未开服务缓存：每个 (文件, 发送者) 只弹一次「是否接收」，各接收者互不干扰。
+// 已缓存到服务器的条目不弹（卡片本身有下载入口）。
+watch(
+  () => directStore.items.map((it) => `${it.id}:${it.fileStatus}`).join('|'),
+  () => {
+    const serverCacheOn =
+      Number(config.value.roomCacheEnabled) !== 0 && !!directStore.activeRoom?.cache_enabled
+    if (serverCacheOn) return
+    for (const it of directStore.items) {
+      if (it.kind !== 'file' || it.fileDirection !== 'incoming') continue
+      if (it.fileStatus !== 'awaiting_confirm' || it.serverCached) continue
+      const key = `${it.transferId || it.id}::${it.offerFromId || 'peer'}`
+      if (receiveFlow.hasPrompted(key)) continue
+      receiveFlow.markPrompted(key)
+      const sizeText = `${((it.fileSize || 0) / 1024 / 1024).toFixed(1)} MB`
+      void (async () => {
+        receiveFlow.setPhase(it.transferId || it.id, it.offerFromId || 'peer', 'pending')
+        const ok = await confirmStore.confirm({
+          title: t('direct.file.accept'),
+          message: t('direct.file.receiveConfirm', {
+            sender: it.sender || '成员', name: it.fileName || '文件', size: sizeText,
+          }),
+        })
+        const tid = it.transferId || it.id
+        if (ok) {
+          receiveFlow.setPhase(tid, it.offerFromId || 'peer', 'confirmed')
+          connection.respondFileOffer(tid, true)
+        } else {
+          receiveFlow.setPhase(tid, it.offerFromId || 'peer', 'declined')
+          connection.respondFileOffer(tid, false)
+        }
+      })()
+    }
+  }
+)
+
+// 开启服务缓存：后进用户按访客本地开关提示下载已有文件；每个文件只提示一次，
+// 且优先从在线且已下载该文件的成员 P2P 借用，其次才回退服务器缓存。
+watch(
+  () => directStore.cachedFiles.map((f) => f.transfer_id).join('|'),
+  () => {
+    if (!promptLateDownload.value) return
+    for (const f of directStore.cachedFiles) {
+      const key = `late:${f.transfer_id}`
+      if (receiveFlow.hasPrompted(key)) continue
+      if (receiveFlow.isDone(f.transfer_id, directStore.myClientId)) continue
+      receiveFlow.markPrompted(key)
+      void (async () => {
+        const ok = await confirmStore.confirm({
+          title: t('direct.file.lateDownloadTitle'),
+          message: t('direct.file.lateDownloadPrompt', { name: f.file_name || '文件' }),
+        })
+        if (!ok) return
+        const src = resolveSource(f, directStore.members, directStore.myClientId)
+        if (src.kind === 'peer') {
+          void fetchCachedFile({ ...f, holders: [src.holderId] })
+        } else if (src.kind === 'server') {
+          void downloadAndHoldFile(f)
+        } else {
+          alertStore.showAlert(t('direct.file.noSource'), 'warning')
+        }
+      })()
     }
   }
 )
@@ -2518,25 +2627,34 @@ async function downloadAndHoldFile(
     // 换链接失败（例如文件未落盘）→ 继续用原链接尝试
   }
 
+  const entryMeta = {
+    transfer_id: entry.transfer_id,
+    file_name: entry.file_name,
+    file_size: entry.file_size,
+    sender: meta?.sender,
+    ts: meta?.ts,
+  }
   try {
     const resp = await fetch(url)
     if (!resp.ok) throw new Error(String(resp.status))
+    // 边接收边落盘：按网络分片直接写 OPFS，任何时刻内存只留一个 chunk。
+    // 完成后 getFile() 得到的是磁盘引用（不是内容副本），不会整文件载入内存。
+    if (supportsOpfs()) {
+      const streamed = await streamResponseToOpfs(
+        resp, entry.transfer_id, entry.file_name,
+        (bytes) => directStore.updateFileProgress(entry.transfer_id, bytes)
+      )
+      if (streamed) {
+        directStore.attachOpfsHold(entryMeta, streamed.handle)
+        downloadBlob(await fileFromOpfs(streamed.handle), entry.file_name || 'file')
+        connection.notifyCacheReady(entry.transfer_id, entry.file_name, entry.file_size)
+        return
+      }
+    }
+    // OPFS 不可用时的降级路径：这里才会产生一次性 Blob，明确标注避免误读
     const blob = await resp.blob()
-    // 1) 存入 OPFS（磁盘）→ 成为可被其他成员收取的来源。
-    //    内存里只留一个文件句柄，没人来取就不占内存；刷新后仍在。
-    await directStore.registerDownloadedFile(
-      {
-        transfer_id: entry.transfer_id,
-        file_name: entry.file_name,
-        file_size: entry.file_size,
-        sender: meta?.sender,
-        ts: meta?.ts,
-      },
-      blob
-    )
-    // 2) 同时存到本地磁盘
+    await directStore.registerDownloadedFile(entryMeta, blob)
     downloadBlob(blob, entry.file_name || 'file')
-    // 3) 告知服务端本端已持有 → 登记进缓存来源列表
     connection.notifyCacheReady(entry.transfer_id, entry.file_name, entry.file_size)
   } catch {
     // fetch 失败（签名过期/跨域等）退回浏览器直接下载，至少保证用户能拿到文件

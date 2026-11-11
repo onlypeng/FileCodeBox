@@ -171,6 +171,8 @@ export function createDirectFileSend(ctx: DirectConnectionContext) {
         file_name: name,
         file_size: partBlob.size,
         cache_source: cacheTransferId,
+        // 只发给请求者：过去广播给全体，无关成员与已缓存成员都会收到待确认卡片
+        targets: [requesterId],
       })
       return
     }
@@ -183,6 +185,7 @@ export function createDirectFileSend(ctx: DirectConnectionContext) {
         file_size: file.size,
         // 告知"源自缓存转发"，请求者 UI 可标注来源；转发语义等同普通发送
         cache_source: cacheTransferId,
+        targets: [requesterId],
       })
     }
   }
@@ -197,6 +200,9 @@ export function createDirectFileSend(ctx: DirectConnectionContext) {
           const tasks = ctx.directStore.consumePendingSends()
           if (tasks.length === 0) break
           for (const task of tasks) {
+            // 多接收者共用一份 progressMap：不重置的话第二个接收者所有进度更新
+            // 都被 abs < p.bytes 丢弃，进度条卡在 100% 而实际仍在传输。
+            ctx.directStore.resetProgress(task.transferId)
             await sendToRecipient(task.transferId, task.clientId)
           }
           await sleep(50)

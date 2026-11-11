@@ -1456,7 +1456,13 @@ export default {
       declined: 'Declined',
       canceled: 'Canceled',
       failed: 'Failed',
-      hashMismatch: 'Integrity check failed'
+      hashMismatch: 'Integrity check failed',
+      receiving: 'Receiving',
+      receiveConfirm: '{sender} wants to send you "{name}" ({size}). Receive it?',
+      lateDownloadTitle: 'Shared files in this room',
+      lateDownloadPrompt: '"{name}" is available in this room. Download it now?',
+      lateDownloadToggle: 'Prompt to download existing files when joining',
+      noSource: 'No download source available yet; wait for a member to come online or for server caching',
     },
     bubble: {
       copy: 'Copy',

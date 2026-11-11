@@ -28,7 +28,9 @@ export const STORAGE_KEYS = {
   DELIVERY_UPLOAD_HISTORY: 'deliveryUploadHistory',
   DIRECT_NICKNAME: 'directNickname',
   DIRECT_CLIENT_ID: 'directClientId',
-  RECENT_DIRECT_ROOMS: 'recentDirectRooms'
+  RECENT_DIRECT_ROOMS: 'recentDirectRooms',
+  /** 后进用户是否弹出「是否下载房间已有文件」（访客本地偏好，默认开启） */
+  DIRECT_PROMPT_LATE_DOWNLOAD: 'directPromptLateDownload'
 } as const
 
 // 主题模式

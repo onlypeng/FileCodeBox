@@ -23,6 +23,12 @@ interface PendingConfirm extends ConfirmOptions {
 }
 
 /**
+ * 弹窗队列：同一房间的多个成员可以同时各自收到「是否接收」确认。
+ * 旧实现只有一个 pending，后一个 confirm 会覆盖前一个的 resolve，
+ * 导致先发起的 Promise 永不 settle（表现为某个用户的确认框消失、流程卡死）。
+ */
+
+/**
  * 确认弹窗 Store：替代 window.confirm 的全局 Promise 化确认。
  *
  * 用法（在 setup 中）：
@@ -34,27 +40,29 @@ interface PendingConfirm extends ConfirmOptions {
  */
 export const useConfirmStore = defineStore('confirm', {
   state: () => ({
-    pending: null as PendingConfirm | null
+    queue: [] as PendingConfirm[]
   }),
+  getters: {
+    /** 当前展示的弹窗（队列头）；ConfirmDialog 的模板无需改动 */
+    pending: (state) => state.queue[0] || null
+  },
   actions: {
-    /** 弹出确认框，返回用户是否确认 */
+    /** 入队一个确认框，返回该用户的选择；多个用户互不覆盖 */
     confirm(options: ConfirmOptions): Promise<boolean> {
       return new Promise((resolve) => {
-        this.pending = {
+        this.queue.push({
           title: options.title || '',
           message: options.message,
           confirmText: options.confirmText || '确定',
           cancelText: options.cancelText || '取消',
           resolve
-        }
+        })
       })
     },
-    /** 用户点击按钮后调用（confirm=true / cancel=false） */
+    /** 只结算队列头，随后自动展示下一个待确认项 */
     resolve(result: boolean) {
-      if (this.pending) {
-        this.pending.resolve(result)
-        this.pending = null
-      }
+      const head = this.queue.shift()
+      if (head) head.resolve(result)
     }
   }
 })

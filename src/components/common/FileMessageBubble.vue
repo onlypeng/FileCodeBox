@@ -155,6 +155,47 @@
     </div>
   </div>
 
+  <!-- ========== 接收中：独立进度条（按文件/按用户独立） ========== -->
+  <div v-else-if="isIncomingTransferring" class="flex justify-start my-1">
+    <div
+      class="max-w-[75%] min-w-0 rounded-2xl px-3 py-2.5 border shadow-sm"
+      :class="[isDarkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200']"
+    >
+      <div class="flex items-center gap-2.5">
+        <div
+          class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+          :class="[isDarkMode ? 'bg-indigo-900/40' : 'bg-indigo-50']"
+        >
+          <FileIcon class="w-4 h-4" :class="[isDarkMode ? 'text-indigo-400' : 'text-indigo-500']" />
+        </div>
+        <div class="min-w-0 flex-1">
+          <p class="text-xs font-medium truncate" :class="[isDarkMode ? 'text-gray-100' : 'text-gray-900']">
+            {{ item.fileName }}
+          </p>
+          <p class="text-[11px] truncate" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
+            {{ formatSize(item.fileSize || 0) }}
+            <span v-if="item.sender"> · {{ item.sender }}</span>
+          </p>
+        </div>
+      </div>
+      <div class="mt-2">
+        <div class="w-full h-1.5 rounded-full overflow-hidden" :class="[isDarkMode ? 'bg-gray-700' : 'bg-gray-200']">
+          <div
+            class="h-full rounded-full transition-all duration-200 bg-gradient-to-r from-indigo-500 to-purple-500"
+            :style="{ width: `${progressPercent}%` }"
+          ></div>
+        </div>
+        <p class="text-[10px] mt-1 flex justify-between gap-2" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
+          <span>{{ t('direct.file.receiving') }} {{ progressPercent }}%</span>
+          <span class="flex items-center gap-1">
+            <span v-if="item.speed">{{ formatSpeed(item.speed) }}</span>
+            <span v-if="item.speed && item.eta != null">· {{ item.eta }}s</span>
+          </span>
+        </p>
+      </div>
+    </div>
+  </div>
+
   <!-- ========== 其余（与自己无关 / 已拒绝等）：紧凑一行 ========== -->
   <div v-else class="flex justify-start my-0.5">
     <div
@@ -222,6 +263,8 @@ const { t } = useI18n()
 const isOutgoing = computed(() => props.item.fileDirection === 'outgoing')
 const isIncoming = computed(() => props.item.fileDirection === 'incoming')
 const isIncomingOffer = computed(() => isIncoming.value && props.item.fileStatus === 'awaiting_confirm')
+/** 接收中单独成卡：旧实现落进"紧凑一行"，进度数据虽有却完全不可见 */
+const isIncomingTransferring = computed(() => isIncoming.value && props.item.fileStatus === 'transferring')
 /** 我已接收完成：聊天流里只保留一行文字，避免历史文件堆满大卡片 */
 const isReceivedDone = computed(() => isIncoming.value && props.item.fileStatus === 'done')
 const isOutgoingAwaiting = computed(() => isOutgoing.value && props.item.fileStatus === 'awaiting_confirm')

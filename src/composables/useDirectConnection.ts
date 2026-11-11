@@ -184,6 +184,10 @@ export function useDirectConnection(options: UseDirectConnectionOptions = {}) {
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null
   let reconnectAttempts = 0
+  /** 二进制分片按 transfer_id 串行处理，保证 file_end 不会先于末片落盘 */
+  const binaryChains = new Map<string, Promise<void>>()
+  /** 同一 (文件, 持有者) 的「已缓存」系统消息只插一次，避免重连刷屏 */
+  const cacheReadyKeys = new Set<string>()
 
   function buildWSUrl(code: string): string {
     return buildWebSocketUrl(`/ws/room/${code}`)
@@ -220,8 +224,12 @@ export function useDirectConnection(options: UseDirectConnectionOptions = {}) {
         }
         handleMessage(msg)
       } else {
-        // 服务器中继的二进制分片（帧头携带 transfer_id，多发送者并发不串台）
-        void handleBinary(event.data as ArrayBuffer)
+        // 加密分片解密会让出事件循环；不排队时文本 file_end 可能先于末片到达，
+        // 造成缺片却判成功、进度与完整性都错。按帧头里的 transfer_id 串行入链。
+        const buf = event.data as ArrayBuffer
+        const fid = decodeDirectFrame(buf)?.transferId || '*'
+        const prev = binaryChains.get(fid) || Promise.resolve()
+        binaryChains.set(fid, prev.then(() => handleBinary(buf)).catch(() => {}))
       }
     }
 
@@ -513,7 +521,11 @@ export function useDirectConnection(options: UseDirectConnectionOptions = {}) {
         // 分片数据自带帧头路由，文本帧无需处理
         break
       case 'file_end':
-        if (msg.transfer_id) void handleFileEnd(msg.transfer_id, msg.file_hash)
+        if (msg.transfer_id) {
+          const tid = msg.transfer_id
+          void (binaryChains.get(tid) || Promise.resolve())
+            .then(() => handleFileEnd(tid, msg.file_hash))
+        }
         break
       case 'file_cancel':
         if (msg.message === 'relay_disabled') {
@@ -551,6 +563,11 @@ export function useDirectConnection(options: UseDirectConnectionOptions = {}) {
               file_size: f.file_size || 0,
               holders: Array.isArray(f.holders) ? f.holders : [],
               holder_names: Array.isArray(f.holder_names) ? f.holder_names : [],
+              // 过去 welcome 快照丢掉这三个字段，导致后进用户看不到服务器缓存入口、
+              // 也无法做完整性校验，与 /room/{code}/files 的状态不一致。
+              server_cached: !!f.server_cached,
+              download_url: f.download_url || '',
+              file_hash: f.file_hash || '',
             }))
           )
         }
@@ -565,9 +582,13 @@ export function useDirectConnection(options: UseDirectConnectionOptions = {}) {
             holder_id: msg.holder_id,
             holder_nickname: msg.holder_nickname || '',
           })
-          directStore.addSystem(
-            t('direct.file.cacheReady', { name: msg.file_name || '', holder: msg.holder_nickname || '' })
-          )
+          const ck = `${msg.transfer_id}::${msg.holder_id}`
+          if (!cacheReadyKeys.has(ck)) {
+            cacheReadyKeys.add(ck)
+            directStore.addSystem(
+              t('direct.file.cacheReady', { name: msg.file_name || '', holder: msg.holder_nickname || '' })
+            )
+          }
         }
         break
       case 'room_cache_added':
