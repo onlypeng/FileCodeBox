@@ -1456,6 +1456,20 @@ export default {
       daysLeft: '剩 {n} 天',
       hoursLeft: '剩 {n} 小时',
       minutesLeft: '剩 {n} 分钟'
+    },
+    settings: {
+      entry: '房间设置',
+      title: '房间设置',
+      nickname: '我的昵称',
+      nicknameHint: '修改后会立即重新连接房间，昵称只保存在本设备',
+      nicknameSaved: '昵称已更新',
+      save: '保存',
+      on: '已开启',
+      off: '已关闭',
+      promptHint: '默认关闭：进房不弹窗，已有文件安静地列在「文件管理」里。开启后每个文件只提醒一次，重进房间也不会重复打扰。',
+      resetPrompted: '重置下载提醒记录',
+      resetPromptedHint: '清除本房间已提醒过的文件记录，下次进房间会重新提醒一次。',
+      resetPromptedDone: '已重置，下次进房间会重新提醒'
     }
   }
 }

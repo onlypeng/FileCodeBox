@@ -1506,6 +1506,20 @@ export default {
       daysLeft: '{n}d left',
       hoursLeft: '{n}h left',
       minutesLeft: '{n}m left'
+    },
+    settings: {
+      entry: 'Room settings',
+      title: 'Room settings',
+      nickname: 'My nickname',
+      nicknameHint: 'The room reconnects immediately. Your nickname stays on this device only',
+      nicknameSaved: 'Nickname updated',
+      save: 'Save',
+      on: 'On',
+      off: 'Off',
+      promptHint: 'Off by default: joining never prompts, and existing files simply appear in Files. When on, each file is offered once and re-joining the room will not prompt again.',
+      resetPrompted: 'Reset download reminders',
+      resetPromptedHint: 'Clear the prompted-file records for this room so the next join offers them again.',
+      resetPromptedDone: 'Reset. Files will be offered again on your next join'
     }
   }
 }

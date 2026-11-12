@@ -1458,6 +1458,20 @@ export default {
       daysLeft: '剩 {n} 天',
       hoursLeft: '剩 {n} 小時',
       minutesLeft: '剩 {n} 分鐘'
+    },
+    settings: {
+      entry: '房間設定',
+      title: '房間設定',
+      nickname: '我的暱稱',
+      nicknameHint: '修改後會立即重新連線房間，暱稱只儲存在本裝置',
+      nicknameSaved: '暱稱已更新',
+      save: '儲存',
+      on: '已開啟',
+      off: '已關閉',
+      promptHint: '預設關閉：進房不彈窗，已有檔案靜靜列在「檔案管理」中。開啟後每個檔案只提醒一次，重進房間也不會重複打擾。',
+      resetPrompted: '重設下載提醒記錄',
+      resetPromptedHint: '清除本房間已提醒過的檔案記錄，下次進房間會重新提醒一次。',
+      resetPromptedDone: '已重設，下次進房間會重新提醒'
     }
   }
 }

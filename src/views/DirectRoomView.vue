@@ -85,13 +85,16 @@
           >{{ cacheFileCount }}</span>
         </button>
 
+        <!-- 房间设置入口：昵称、下载提示偏好、提醒记录统一收在弹窗里，不再往工具栏塞开关 -->
         <button
           type="button"
-          @click="promptLateDownload = !promptLateDownload"
-          class="p-2 rounded-lg transition-colors shrink-0 text-[10px] font-medium"
-          :class="[promptLateDownload ? 'text-indigo-500' : (isDarkMode ? 'text-gray-400 hover:bg-gray-800' : 'text-gray-500 hover:bg-gray-100')]"
-          :title="t('direct.file.lateDownloadToggle')"
-        >{{ promptLateDownload ? '提示下载' : '静默' }}</button>
+          @click="openRoomSettings"
+          class="p-2 rounded-lg transition-colors shrink-0"
+          :class="[showRoomSettings ? (isDarkMode ? 'text-indigo-400 bg-gray-800' : 'text-indigo-600 bg-gray-100') : (isDarkMode ? 'text-gray-400 hover:text-indigo-400 hover:bg-gray-800' : 'text-gray-500 hover:text-indigo-600 hover:bg-gray-100')]"
+          :title="t('direct.settings.entry')"
+        >
+          <SettingsIcon class="w-4.5 h-4.5" style="width: 18px; height: 18px" />
+        </button>
 
         <button
           @click="showShare = true"
@@ -1029,6 +1032,66 @@
         @download="handleDownloadFromMessage"
       />
     </BaseModal>
+
+    <!-- 房间设置：昵称、下载提示偏好、提醒记录。设置类控件统一收在这里，工具栏只留功能入口 -->
+    <BaseModal
+      :show="showRoomSettings"
+      :title="t('direct.settings.title')"
+      size="sm"
+      @close="showRoomSettings = false"
+    >
+      <div class="space-y-5">
+        <div>
+          <label class="block text-sm font-medium mb-2" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-700']">
+            {{ t('direct.settings.nickname') }}
+          </label>
+          <div class="flex gap-2">
+            <input
+              v-model="settingsNickname"
+              type="text"
+              maxlength="20"
+              :placeholder="t('direct.nickname.placeholder')"
+              class="flex-1 min-w-0 rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-colors duration-300"
+              :class="[isDarkMode ? 'bg-gray-800 border-gray-600 text-white placeholder-gray-400' : 'bg-white border-gray-300 text-gray-900 placeholder-gray-400']"
+            />
+            <button
+              type="button"
+              :disabled="!settingsNickname.trim() || settingsNickname.trim() === savedNickname"
+              class="px-3 py-2 rounded-lg text-sm font-medium text-white bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0"
+              @click="saveSettingsNickname"
+            >{{ t('direct.settings.save') }}</button>
+          </div>
+          <p class="mt-1.5 text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+            {{ t('direct.settings.nicknameHint') }}
+          </p>
+        </div>
+
+        <div class="pt-4 border-t" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+          <SettingSwitch
+            :label="t('direct.file.lateDownloadToggle')"
+            :model-value="promptLateDownload ? 1 : 0"
+            :enabled-text="t('direct.settings.on')"
+            :disabled-text="t('direct.settings.off')"
+            @toggle="promptLateDownload = !promptLateDownload"
+          />
+          <p class="mt-1.5 text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+            {{ t('direct.settings.promptHint') }}
+          </p>
+        </div>
+
+        <div class="pt-4 border-t" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+          <button
+            type="button"
+            class="px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+            :class="[isDarkMode ? 'bg-gray-700 text-gray-200 hover:bg-gray-600' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']"
+            @click="resetPromptedFiles"
+          >{{ t('direct.settings.resetPrompted') }}</button>
+          <p class="mt-1.5 text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+            {{ t('direct.settings.resetPromptedHint') }}
+          </p>
+        </div>
+      </div>
+    </BaseModal>
   </div>
 </template>
 
@@ -1066,12 +1129,14 @@ import {
   Volume2Icon,
   VolumeXIcon,
   FolderIcon,
+  SettingsIcon,
 } from 'lucide-vue-next'
 import ChatBubble from '@/components/common/ChatBubble.vue'
 import FileMessageBubble from '@/components/common/FileMessageBubble.vue'
 import RoomCachePanel from '@/components/common/RoomCachePanel.vue'
 import SuccessModal from '@/components/common/SuccessModal.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
+import SettingSwitch from '@/components/common/SettingSwitch.vue'
 import ThemeDropdown from '@/components/common/ThemeDropdown.vue'
 import { useDirectStore } from '@/stores/directStore'
 import { useConfigStore } from '@/stores/configStore'
@@ -1083,7 +1148,15 @@ import { buildAbsoluteUrl, buildAppUrl } from '@/utils/share-url'
 import { DirectService } from '@/services'
 import { downloadBlob } from '@/utils/download-action'
 import { streamResponseToOpfs, fileFromOpfs, supportsOpfs } from '@/utils/direct-stream'
-import { createReceiveFlow, resolveSource, readPromptLateDownload, writePromptLateDownload } from '@/composables/direct/receiveFlow'
+import {
+  createReceiveFlow,
+  resolveSource,
+  readPromptLateDownload,
+  writePromptLateDownload,
+  hasPromptedCacheFile,
+  markPromptedCacheFile,
+  clearPromptedCacheFiles,
+} from '@/composables/direct/receiveFlow'
 import { useConfirmStore } from '@/stores/confirmStore'
 import { readPreference, writePreference } from '@/utils/preference-storage'
 import type { DirectChatItem, RoomCacheRow } from '@/types/direct'
@@ -1109,6 +1182,35 @@ const receiveFlow = createReceiveFlow()
 /** 后进用户提示下载的访客本地开关（默认静默；不经过后端配置） */
 const promptLateDownload = ref(readPromptLateDownload())
 watch(promptLateDownload, (v) => writePromptLateDownload(v))
+
+// ==================== 房间设置 ====================
+const showRoomSettings = ref(false)
+const settingsNickname = ref('')
+const savedNickname = ref('')
+
+function openRoomSettings(): void {
+  const current = readPreference(STORAGE_KEYS.DIRECT_NICKNAME, '')
+  settingsNickname.value = current
+  savedNickname.value = current
+  showRoomSettings.value = true
+}
+
+/** 改昵称只重连 WebSocket（connect 内部先 disconnect），不重跑 loadRoom/loadHistory，避免历史重复入列。 */
+function saveSettingsNickname(): void {
+  const name = settingsNickname.value.trim()
+  if (!name || name === savedNickname.value) return
+  writePreference(STORAGE_KEYS.DIRECT_NICKNAME, name)
+  savedNickname.value = name
+  connection.connect(roomCode.value, name)
+  alertStore.showAlert(t('direct.settings.nicknameSaved'), 'success')
+}
+
+/** 重置本房间的「已提醒」记录，让下次进房能再提醒一次。 */
+function resetPromptedFiles(): void {
+  clearPromptedCacheFiles(roomCode.value)
+  receiveFlow.clearPrompted()
+  alertStore.showAlert(t('direct.settings.resetPromptedDone'), 'success')
+}
 
 // ==================== 房间缓存文件（独立入口，不再混在消息流里） ====================
 const showCache = ref(false)
@@ -2510,8 +2612,8 @@ watch(
 )
 
 // 开启服务缓存：后进用户默认静默，只有把开关切成「提示下载」才提示已有文件；
-// 每个文件只提示一次，且优先从在线且已下载该文件的成员 P2P 借用，其次回退服务器缓存。
-// 依赖里带上开关值：静默期间不标记 prompted，手动开启后能对当前已有文件补一次提示。
+// 每个文件只提示一次（内存 + localStorage 双去重），且优先从在线且已下载的成员 P2P 借用。
+// 依赖里带上开关值：静默期间不记账，手动开启后能对当前已有文件补一次提示。
 watch(
   () => `${promptLateDownload.value ? '1' : '0'}|${directStore.cachedFiles.map((f) => f.transfer_id).join('|')}`,
   () => {
@@ -2520,7 +2622,13 @@ watch(
       const key = `late:${f.transfer_id}`
       if (receiveFlow.hasPrompted(key)) continue
       if (receiveFlow.isDone(f.transfer_id, directStore.myClientId)) continue
+      // 跨会话去重：重进房间会重建状态机、内存 Set 归零，必须查持久化记录
+      if (hasPromptedCacheFile(roomCode.value, f.transfer_id)) {
+        receiveFlow.markPrompted(key)
+        continue
+      }
       receiveFlow.markPrompted(key)
+      markPromptedCacheFile(roomCode.value, f.transfer_id)
       void (async () => {
         const ok = await confirmStore.confirm({
           title: t('direct.file.lateDownloadTitle'),

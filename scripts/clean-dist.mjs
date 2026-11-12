@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, renameSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, renameSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
@@ -76,8 +76,32 @@ if (existsSync(distDir)) {
     renameSync(distDir, target)
     console.log(`[clean-dist] 删除被拦截，已换名隔离 ${before} 个文件 -> .dist_trash/`)
   } catch (e) {
-    // 换名也失败（极少数情况：dist 被占用）→ 不阻断构建，vite 会覆盖写入
-    console.warn(`[clean-dist] 清理失败，本次构建将覆盖写入: ${e.message}`)
+    // 整个目录换名在 Windows 上常因目录句柄被占用而 EPERM。此时**不能**只降级成
+    // 「覆盖写入」：emptyOutDir=false 会让旧 hash chunk 一直堆着，最终被同步进
+    // backend/frontend_dist 并提交。退一步逐个文件换名（不依赖目录句柄），
+    // 让 Vite 从干净目录重新生成；个别文件仍被占用时留着也不阻断构建。
+    const bucket = join(trashDir, String(Date.now()))
+    let moved = 0
+    try {
+      mkdirSync(bucket, { recursive: true })
+      const moveFiles = (dir, rel = '') => {
+        for (const name of readdirSync(dir)) {
+          const p = join(dir, name)
+          const r = rel ? join(rel, name) : name
+          if (statSync(p).isDirectory()) {
+            mkdirSync(join(bucket, r), { recursive: true })
+            moveFiles(p, r)
+            try { rmdirSync(p) } catch { /* 非空就留着 */ }
+          } else {
+            try { renameSync(p, join(bucket, r)); moved += 1 } catch { /* 被占用就留着 */ }
+          }
+        }
+      }
+      moveFiles(distDir)
+      console.warn(`[clean-dist] 目录换名失败，已逐文件隔离 ${moved}/${before} 个: ${e.message}`)
+    } catch (e2) {
+      console.warn(`[clean-dist] 清理失败，本次构建将覆盖写入: ${e2.message}`)
+    }
   }
 } else {
   console.log(`[clean-dist] 已清空 dist（${before} 个文件）`)

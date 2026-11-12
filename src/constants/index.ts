@@ -29,8 +29,10 @@ export const STORAGE_KEYS = {
   DIRECT_NICKNAME: 'directNickname',
   DIRECT_CLIENT_ID: 'directClientId',
   RECENT_DIRECT_ROOMS: 'recentDirectRooms',
-  /** 后进用户是否弹出「是否下载房间已有文件」（访客本地偏好，默认开启） */
-  DIRECT_PROMPT_LATE_DOWNLOAD: 'directPromptLateDownload'
+  /** 后进用户是否弹出「是否下载房间已有文件」（访客本地偏好，默认静默） */
+  DIRECT_PROMPT_LATE_DOWNLOAD: 'directPromptLateDownload',
+  /** 已弹过后进下载提示的文件：`{ '房间码::transfer_id': 时间戳 }`，用于跨会话去重 */
+  DIRECT_PROMPTED_CACHE_FILES: 'directPromptedCacheFiles'
 } as const
 
 // 主题模式

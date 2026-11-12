@@ -14,10 +14,12 @@
  * 两种情况下「已缓存/已下载」的成员都不再被询问是否提供资源。
  *
  * ## 刻意不做
- * 不持久化状态：房间是会话级的，刷新后由服务端 holders + 本地 OPFS 句柄重建。
+ * 状态机本身不持久化：房间是会话级的，刷新后由服务端 holders + 本地 OPFS 句柄重建。
+ * 唯一例外是「已弹过后进下载提示」的记录：它描述的是这台浏览器已经为某个文件打扰过
+ * 用户一次，属于跨会话事实；只靠内存 Set 会让每次重进房间都重弹。见下方 hasPromptedCacheFile。
  */
 import { STORAGE_KEYS } from '@/constants'
-import { readPreference, writePreference } from '@/utils/preference-storage'
+import { readJsonPreference, readPreference, writePreference } from '@/utils/preference-storage'
 import type { DirectMember } from '@/types/direct'
 
 export type ReceivePhase =
@@ -75,7 +77,7 @@ export function resolveSource(
 
 /**
  * 后进用户提示下载的本地偏好开关。默认静默：进房不主动弹窗，已有文件只在缓存列表里
- * 等着用户自己点。需要弹窗提醒的访客可在房间顶部把「静默」切成「提示下载」。
+ * 等着用户自己点。需要弹窗提醒的访客可在「房间设置」里打开。
  * 只有显式存过 '1' 才开启，这样已手动设置过的浏览器不会被默认值覆盖。
  */
 export function readPromptLateDownload(): boolean {
@@ -84,6 +86,51 @@ export function readPromptLateDownload(): boolean {
 
 export function writePromptLateDownload(enabled: boolean): void {
   writePreference(STORAGE_KEYS.DIRECT_PROMPT_LATE_DOWNLOAD, enabled ? '1' : '0')
+}
+
+// ============ 已提醒文件：跨会话去重 ============
+
+/** 记录保留 7 天、最多 300 条；房间缓存文件本身会过期，不必永久留痕。 */
+const PROMPTED_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const PROMPTED_MAX_ENTRIES = 300
+type PromptedRecords = Record<string, number>
+
+/** 房间码 + 文件 ID 组成键：同一文件在不同房间互不干扰，也便于按房间重置。 */
+function promptedRecordKey(roomCode: string, transferId: string): string {
+  return `${roomCode}::${transferId}`
+}
+
+function readPromptedRecords(): PromptedRecords {
+  const raw = readJsonPreference<PromptedRecords>(STORAGE_KEYS.DIRECT_PROMPTED_CACHE_FILES, {})
+  // 旧格式或用户手改可能写入数组/字符串，当成空记录处理，别让页面白屏
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+}
+
+export function hasPromptedCacheFile(roomCode: string, transferId: string): boolean {
+  const ts = readPromptedRecords()[promptedRecordKey(roomCode, transferId)]
+  return typeof ts === 'number' && Date.now() - ts < PROMPTED_TTL_MS
+}
+
+/** 在弹窗前调用：只要提醒过一次就记账，用户点取消也不会在重进房间时被再问一遍。 */
+export function markPromptedCacheFile(roomCode: string, transferId: string): void {
+  const now = Date.now()
+  const records: PromptedRecords = {
+    ...readPromptedRecords(),
+    [promptedRecordKey(roomCode, transferId)]: now,
+  }
+  // 每次写入顺带裁剪，避免 localStorage 无界增长
+  const kept = Object.entries(records)
+    .filter(([, ts]) => typeof ts === 'number' && now - ts < PROMPTED_TTL_MS)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, PROMPTED_MAX_ENTRIES)
+  writePreference(STORAGE_KEYS.DIRECT_PROMPTED_CACHE_FILES, Object.fromEntries(kept))
+}
+
+/** 重置某个房间的提醒记录，供「房间设置 → 重置下载提醒记录」使用。 */
+export function clearPromptedCacheFiles(roomCode: string): void {
+  const prefix = `${roomCode}::`
+  const kept = Object.entries(readPromptedRecords()).filter(([key]) => !key.startsWith(prefix))
+  writePreference(STORAGE_KEYS.DIRECT_PROMPTED_CACHE_FILES, Object.fromEntries(kept))
 }
 
 export function createReceiveFlow() {
@@ -134,6 +181,8 @@ export function createReceiveFlow() {
 
   const hasPrompted = (key: string): boolean => prompted.has(key)
   const markPrompted = (key: string): void => { prompted.add(key) }
+  /** 只清「已弹窗」记录，不动下载状态；供设置面板重置提醒时与 localStorage 同步。 */
+  const clearPrompted = (): void => { prompted.clear() }
   const hasFallback = (key: string): boolean => fallbackHandled.has(key)
   const markFallback = (key: string): void => { fallbackHandled.add(key) }
 
@@ -154,6 +203,7 @@ export function createReceiveFlow() {
     isDone,
     hasPrompted,
     markPrompted,
+    clearPrompted,
     hasFallback,
     markFallback,
     reset,
