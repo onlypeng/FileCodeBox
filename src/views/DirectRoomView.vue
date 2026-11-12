@@ -2669,6 +2669,14 @@ const handleScroll = () => {
   }
 }
 
+/**
+ * 首屏贴底标记：进入房间时历史是异步返回的，落列前容器里几乎没有内容，
+ * 这时候设 scrollTop = scrollHeight 等于滚了个空列表，历史一到还是停在最上面。
+ * 因此首屏要等消息真正落列后再滚，且只对「第一次有内容」生效一次；
+ * 之后一律交给 atBottom 判断，避免用户上翻阅读时被新消息拽回底部。
+ */
+let initialScrollPending = true
+
 const scrollToBottom = () => {
   nextTick(() => {
     const el = msgListRef.value
@@ -2678,10 +2686,28 @@ const scrollToBottom = () => {
     }
   })
 }
+/**
+ * 双帧贴底：文件卡片、字体在首帧之后才撑开高度，单次 nextTick 拿到的
+ * scrollHeight 往往偏小，看起来离底部还差一截；第二帧再补一次。
+ */
+const scrollToBottomAfterPaint = () => {
+  scrollToBottom()
+  requestAnimationFrame(() => {
+    scrollToBottom()
+  })
+}
+
 watch(
-  () => directStore.items.length,
-  () => {
-    if (atBottom.value) scrollToBottom()
+  // 监听「历史 + 实时」总条数而非仅实时消息：历史是异步落列的，之前只盯 items，
+  // 历史到达时不会触发滚动 —— 这就是进房间停在最上面的根因。
+  // 这里不用 chatFeed（它定义在下方消息流段）是为了避免初始化期访问未声明的常量。
+  () => directStore.historyItems.length + directStore.items.length,
+  (total) => {
+    if (total === 0) return
+    if (initialScrollPending || atBottom.value) {
+      initialScrollPending = false
+      scrollToBottomAfterPaint()
+    }
   }
 )
 
@@ -2889,15 +2915,17 @@ watch(
 // ==================== 初始化 ====================
 function setupRoom() {
   directStore.loadRoom(roomCode.value)
-    .then(() => {
+    .then(async () => {
       fileDataStore.addDirectRecord({
         title: directStore.activeRoom?.title || '',
         roomCode: roomCode.value,
       })
       connection.connect(roomCode.value, readPreference(STORAGE_KEYS.DIRECT_NICKNAME, '') || '匿名')
       // 保底加载历史：不依赖 welcome 握手消息（若握手未带 client_id，welcome 分支不会触发加载）
-      void directStore.loadHistory(roomCode.value)
-      scrollToBottom()
+      // 必须 await：历史没落列就滚，滚到的是空列表，用户看到的仍是最上面。
+      await directStore.loadHistory(roomCode.value)
+      initialScrollPending = false
+      scrollToBottomAfterPaint()
     })
     .catch((err: unknown) => {
       const msg = String((err as Error).message || err)
