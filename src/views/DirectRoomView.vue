@@ -2716,6 +2716,22 @@ function showFeedSeparator(index: number): boolean {
 }
 
 /**
+ * 手动下载路径自己负责 saveAs，但登记成 done 会触发「接收完成后自动下载」watch。
+ * 不预先把该传输对应的 item id 标记为已保存，同一个文件就会被下载两遍：
+ * 一次来自这里的 downloadBlob，一次来自 watch 的 handleSaveIncoming（它从
+ * _opfsHandle / _blob 又读了一次同一份数据）。
+ * 按 transferId 反查现有 id，并预先覆盖两种新建 id（attachOpfsHold 用 tid、
+ * registerDownloadedFile 用 `dl-${tid}`），无论 watch 在哪个微任务触发都能挡住。
+ */
+function markManualDownloadSaved(transferId: string): void {
+  savedIncomingIds.add(transferId)
+  savedIncomingIds.add(`dl-${transferId}`)
+  for (const it of directStore.items) {
+    if (it.kind === 'file' && it.transferId === transferId) savedIncomingIds.add(it.id)
+  }
+}
+
+/**
  * 下载服务器缓存文件，并把数据留在本页作为持有源。
  * 下载完成后本端就成为一个可用的 P2P 来源，其他成员/新成员能直接从本端加速获取
  * ——只要不关闭当前页面就一直有效（服务端会收到 file_cache_ready 并登记）。
@@ -2724,6 +2740,7 @@ async function downloadAndHoldFile(
   entry: { transfer_id: string; file_name: string; file_size: number },
   meta?: { sender?: string; ts?: number }
 ) {
+  markManualDownloadSaved(entry.transfer_id)
   // 先换一条新签名链接：列表里那条可能已超过 30 分钟有效期，
   // 直接用会报"下载链接无效或已过期，请重新打开缓存文件列表"
   let url = cache.downloadUrl(entry as never)
@@ -2743,6 +2760,10 @@ async function downloadAndHoldFile(
     sender: meta?.sender,
     ts: meta?.ts,
   }
+  // 记录本函数是否已经把文件交出去过。catch 里据此决定要不要再 window.open：
+  // saveAs 成功后若后续步骤（如 notifyCacheReady）抛错，旧实现会再开一次直链，
+  // 那同样会造成「点一下下载两遍」。
+  let saved = false
   try {
     const resp = await fetch(url)
     if (!resp.ok) throw new Error(String(resp.status))
@@ -2756,6 +2777,7 @@ async function downloadAndHoldFile(
       if (streamed) {
         directStore.attachOpfsHold(entryMeta, streamed.handle)
         downloadBlob(await fileFromOpfs(streamed.handle), entry.file_name || 'file')
+        saved = true
         connection.notifyCacheReady(entry.transfer_id, entry.file_name, entry.file_size)
         return
       }
@@ -2764,10 +2786,11 @@ async function downloadAndHoldFile(
     const blob = await resp.blob()
     await directStore.registerDownloadedFile(entryMeta, blob)
     downloadBlob(blob, entry.file_name || 'file')
+    saved = true
     connection.notifyCacheReady(entry.transfer_id, entry.file_name, entry.file_size)
   } catch {
-    // fetch 失败（签名过期/跨域等）退回浏览器直接下载，至少保证用户能拿到文件
-    window.open(url, '_blank')
+    // 只有一次都没交付成功才退回浏览器直接下载，至少保证用户能拿到文件
+    if (!saved) window.open(url, '_blank')
   }
 }
 
