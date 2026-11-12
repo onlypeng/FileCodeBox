@@ -1106,7 +1106,7 @@ const { isConnected } = connection
 const confirmStore = useConfirmStore()
 /** 按 (transfer_id, client_id) 独立记账；避免重复弹窗、重复下载与多接收者进度串台 */
 const receiveFlow = createReceiveFlow()
-/** 后进用户提示下载的访客本地开关（默认开；不经过后端配置） */
+/** 后进用户提示下载的访客本地开关（默认静默；不经过后端配置） */
 const promptLateDownload = ref(readPromptLateDownload())
 watch(promptLateDownload, (v) => writePromptLateDownload(v))
 
@@ -2509,10 +2509,11 @@ watch(
   }
 )
 
-// 开启服务缓存：后进用户按访客本地开关提示下载已有文件；每个文件只提示一次，
-// 且优先从在线且已下载该文件的成员 P2P 借用，其次才回退服务器缓存。
+// 开启服务缓存：后进用户默认静默，只有把开关切成「提示下载」才提示已有文件；
+// 每个文件只提示一次，且优先从在线且已下载该文件的成员 P2P 借用，其次回退服务器缓存。
+// 依赖里带上开关值：静默期间不标记 prompted，手动开启后能对当前已有文件补一次提示。
 watch(
-  () => directStore.cachedFiles.map((f) => f.transfer_id).join('|'),
+  () => `${promptLateDownload.value ? '1' : '0'}|${directStore.cachedFiles.map((f) => f.transfer_id).join('|')}`,
   () => {
     if (!promptLateDownload.value) return
     for (const f of directStore.cachedFiles) {

@@ -73,9 +73,13 @@ export function resolveSource(
   return { kind: 'none' }
 }
 
-/** 后进用户提示下载的本地偏好开关（默认开启；仅访客本地，不经后端） */
+/**
+ * 后进用户提示下载的本地偏好开关。默认静默：进房不主动弹窗，已有文件只在缓存列表里
+ * 等着用户自己点。需要弹窗提醒的访客可在房间顶部把「静默」切成「提示下载」。
+ * 只有显式存过 '1' 才开启，这样已手动设置过的浏览器不会被默认值覆盖。
+ */
 export function readPromptLateDownload(): boolean {
-  return readPreference(STORAGE_KEYS.DIRECT_PROMPT_LATE_DOWNLOAD, '1') !== '0'
+  return readPreference(STORAGE_KEYS.DIRECT_PROMPT_LATE_DOWNLOAD, '0') === '1'
 }
 
 export function writePromptLateDownload(enabled: boolean): void {
