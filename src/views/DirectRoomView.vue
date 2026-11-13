@@ -2554,10 +2554,39 @@ const handleCancelOutgoing = (transferId: string) => {
   connection.cancelOutgoing(transferId)
 }
 
-const handleSaveIncoming = async (transferId: string) => {
+const handleSaveIncoming = async (transferId: string): Promise<boolean> => {
   const item = await directStore.consumeIncomingBlob(transferId)
-  if (item) {
-    downloadBlob(item.blob, item.name)
+  if (!item) return false
+  downloadBlob(item.blob, item.name)
+  return true
+}
+
+/** 正在交付中的条目：避免两次状态变化触发同一文件的重复 saveAs */
+const deliveringIncoming = new Set<string>()
+
+/**
+ * 接收完成后交付给用户：**saveAs 成功才记账**。
+ *
+ * 条目置 done 时数据可能还在收尾（OPFS 写入器 close 未完成），这一刻取不到 Blob。
+ * 旧实现先 `savedIncomingIds.add()` 再取数据，取不到就等于把这条文件永久标记成
+ * "已交付"，之后再也不会下载 —— 表现正是「已接收/已缓存，但没弹出下载」。
+ * 因此失败要重试，直到拿到数据为止；仍拿不到也不记账，留给后续触发。
+ */
+async function deliverIncomingFile(item: DirectChatItem): Promise<void> {
+  if (savedIncomingIds.has(item.id) || deliveringIncoming.has(item.id)) return
+  deliveringIncoming.add(item.id)
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (savedIncomingIds.has(item.id)) return
+      if (await handleSaveIncoming(item.id)) {
+        savedIncomingIds.add(item.id)
+        alertStore.showAlert(t('direct.room.received', { name: item.fileName }), 'success')
+        return
+      }
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)))
+    }
+  } finally {
+    deliveringIncoming.delete(item.id)
   }
 }
 
@@ -2566,11 +2595,8 @@ watch(
   () => directStore.items.map((it) => (it.kind === 'file' ? `${it.id}-${it.fileStatus}` : '')).join('|'),
   () => {
     for (const it of directStore.items) {
-      if (it.kind === 'file' && it.fileDirection === 'incoming' && it.fileStatus === 'done' && !savedIncomingIds.has(it.id)) {
-        savedIncomingIds.add(it.id)
-        handleSaveIncoming(it.id)
-        alertStore.showAlert(t('direct.room.received', { name: it.fileName }), 'success')
-      }
+      if (it.kind !== 'file' || it.fileDirection !== 'incoming' || it.fileStatus !== 'done') continue
+      void deliverIncomingFile(it)
     }
   }
 )

@@ -1182,8 +1182,30 @@ export const useDirectStore = defineStore('direct', () => {
     }
   }
 
+  /**
+   * 组装任务（按 transferId 单飞）。
+   *
+   * 末片到达时 `appendChunk` 会先触发一次组装，紧随其后的 `file_end` 会再调一次。
+   * 旧实现只靠 `_assembled` 布尔位早退，第二次调用立刻返回 —— 但此时 OPFS 写入器
+   * 还没 `close()` 完，`_opfsHandle` 尚未挂上、`_blob` 也不存在，条目就被标成 done。
+   * 于是「接收完成自动下载」拿到空数据直接放弃，用户看到的是
+   * 「已缓存（已接收）但没有弹出下载」。这里缓存同一个 promise，
+   * 后到的调用一律等它真正跑完再继续。
+   */
+  const incomingAssembles = new Map<string, Promise<void>>()
+
+  function assembleIncoming(transferId: string): Promise<void> {
+    const running = incomingAssembles.get(transferId)
+    if (running) return running
+    const task = doAssembleIncoming(transferId).finally(() => {
+      incomingAssembles.delete(transferId)
+    })
+    incomingAssembles.set(transferId, task)
+    return task
+  }
+
   /** 组装接收数据：OPFS 关闭写入器 / 内存合并 Blob */
-  async function assembleIncoming(transferId: string) {
+  async function doAssembleIncoming(transferId: string) {
     const item = items.value.find((it) => it.kind === 'file' && it.id === transferId) as (DirectChatItem & InternalFileItem) | undefined
     if (!item || item._assembled) return
     item._assembled = true
@@ -1288,8 +1310,27 @@ export const useDirectStore = defineStore('direct', () => {
 
   /** 取接收完成的 Blob（消费后由调用方移除条目）；OPFS 模式异步读取 */
   async function consumeIncomingBlob(transferId: string): Promise<{ name: string; blob: Blob } | null> {
-    const item = items.value.find((it) => it.kind === 'file' && it.id === transferId) as (DirectChatItem & InternalFileItem) | undefined
+    const find = () =>
+      items.value.find((it) => it.kind === 'file' && it.id === transferId) as
+        | (DirectChatItem & InternalFileItem)
+        | undefined
+    let item = find()
     if (!item || item.fileStatus !== 'done') return null
+    // 条目可能已置 done、但组装仍在收尾（OPFS 写入器 close 未完成）：
+    // 此时既没有句柄也没有 Blob，直接返回 null 会让"接收完成自动下载"静默丢失。
+    // 等同一个单飞任务跑完再看一次。
+    if (!item._opfsHandle && !item._blob) {
+      const pending = incomingAssembles.get(transferId)
+      if (pending) {
+        try {
+          await pending
+        } catch {
+          /* 组装失败按无数据处理，由调用方提示/重试 */
+        }
+        item = find()
+      }
+    }
+    if (!item) return null
     if (item._opfsHandle) {
       try {
         const file = await item._opfsHandle.getFile()
