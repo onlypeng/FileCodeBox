@@ -396,6 +396,7 @@
                     :ref="(el) => bindMediaVideo(el, fromId)"
                     :data-from-id="fromId"
                     data-loc="list"
+                    data-kind="p2p"
                     playsinline
                     :controls="!isMultiCameraGroup(keys)"
                     class="w-full h-full object-contain bg-black"
@@ -484,6 +485,7 @@
                     :ref="(el) => bindMediaRelayVideo(el, fromId)"
                     :data-from-id="fromId"
                     data-loc="list"
+                    data-kind="relay"
                     playsinline
                     :controls="!isMultiCameraGroup(keys)"
                     class="w-full h-full object-contain bg-black"
@@ -1662,10 +1664,18 @@ const unmuteShareVideo = (fromId: string) => {
  *  降级为静音播放 + "点击开启声音"提示（点击视频或提示按钮后取消静音）。
  *  播放时机：刚绑定 srcObject/src 时媒体尚未加载完成，立即 play() 会被加载中断（AbortError），
  *  需在 canplay（媒体就绪）后重试。 */
+/** 播放初始化清理句柄（元素换流重新初始化时先解绑旧监听，避免重复绑定与定时器泄漏） */
+const mediaPlaybackCleanups = new WeakMap<HTMLVideoElement, () => void>()
+
 const startMediaVideoPlayback = (video: HTMLVideoElement, fromId?: string) => {
-  // 幂等：ref 回调可能多次执行（Vue 重渲染），同一元素只初始化一次
-  if (video.dataset.mediaPlayback) return
-  video.dataset.mediaPlayback = '1'
+  // 幂等口径是「同一个媒体源」，不是「同一个元素」：Vue 会复用 <video> 元素，
+  // 换新流后（切换摄像头 / 中转重建 / 重新共享）若仍按元素判重就会直接 return，
+  // 新流既不 play() 也没人兜底重试 → 画面一直全黑。
+  const stream = video.srcObject as MediaStream | null
+  const token = stream ? `s:${stream.id}` : `u:${video.src || ''}`
+  if (token && video.dataset.mediaPlayback === token) return
+  video.dataset.mediaPlayback = token
+  mediaPlaybackCleanups.get(video)?.()
   // 应用该共享的记忆静音状态（悬浮窗/列表切换元素时保持音量一致，不突变）
   video.muted = fromId ? mutedVideoFromIds.has(fromId) : false
   // 用户点击视频 → 取消静音（用户手势允许有声播放）并确保继续播放
@@ -1707,11 +1717,19 @@ const startMediaVideoPlayback = (video: HTMLVideoElement, fromId?: string) => {
     })
   }
   let retryTimer: ReturnType<typeof setTimeout> | null = null
-  video.addEventListener('canplay', tryPlay)
-  video.addEventListener('playing', () => {
+  const onPlaying = () => {
     video.removeEventListener('canplay', tryPlay)
     if (retryTimer) clearTimeout(retryTimer)
-  })
+  }
+  const cleanup = () => {
+    video.removeEventListener('click', unmuteOnTap)
+    video.removeEventListener('canplay', tryPlay)
+    video.removeEventListener('playing', onPlaying)
+    if (retryTimer) clearTimeout(retryTimer)
+  }
+  mediaPlaybackCleanups.set(video, cleanup)
+  video.addEventListener('canplay', tryPlay)
+  video.addEventListener('playing', onPlaying)
   tryPlay()
 }
 
@@ -1738,10 +1756,12 @@ const bindMediaVideo = (el: unknown, fromId: string) => {
   if (!video) return
   mediaVideoEls.set(fromId, video)
   const stream = directStore.getIncomingMediaStream(fromId)
-  if (stream && video.srcObject !== stream) {
-    video.srcObject = stream
+  if (stream) {
+    if (video.srcObject !== stream) video.srcObject = stream
+    // srcObject 优先级高于 src：从中转切回 P2P 时必须清掉 blob src，否则播的仍是旧源
+    if (video.src) video.removeAttribute('src')
+    startMediaVideoPlayback(video, fromId)
   }
-  if (stream) startMediaVideoPlayback(video, fromId)
 }
 
 /** 从复合键 `fromId:idx` 解析真实共享者 id */
@@ -1821,11 +1841,43 @@ const bindMediaRelayVideo = (el: unknown, fromId: string) => {
   if (!video) return
   mediaVideoEls.set(fromId, video)
   const url = directStore.getMediaRelayUrl(fromId)
-  if (url && video.src !== url) {
-    video.src = url
+  if (url) {
+    // 必须先断开 srcObject：它优先于 src，P2P 流结束后若不摘掉，
+    // 元素会一直播那条已经没有数据的流 —— 表现为"已经切到中转但画面还是黑的"。
+    if (video.srcObject) video.srcObject = null
+    if (video.src !== url) video.src = url
+    startMediaVideoPlayback(video, fromId)
   }
-  if (url) startMediaVideoPlayback(video, fromId)
 }
+
+/** 媒体集合变化 → 主动重绑。
+ *  同一个 `sharerId:idx` 换了新流时（P2P 重连、共享者重新共享、切换摄像头重建中转），
+ *  v-for 的 key 没变 → <video> 元素被复用、ref 回调不再执行，元素会一直拿着已经结束的旧流，
+ *  表现就是"重新共享后对方画面全黑"。这里显式按 key 重新取流绑定。 */
+watch([mediaStreamKeys, mediaRelayKeys], () => {
+  void nextTick(() => {
+    for (const el of Array.from(document.querySelectorAll('video[data-from-id]'))) {
+      const video = el as HTMLVideoElement
+      const key = video.dataset.fromId || ''
+      if (!key || (video.dataset.loc !== 'list' && video.dataset.loc !== 'float')) continue
+      // P2P 与中转是两块独立的卡片，可能共用同一个 key。必须按卡片类型取各自的源，
+      // 否则会把 P2P 流绑到中转元素上（srcObject 压过 src）→ 中转画面永远不显示。
+      if (video.dataset.kind === 'relay') {
+        const url = directStore.getMediaRelayUrl(key)
+        if (!url) continue
+        if (video.srcObject) video.srcObject = null
+        if (video.src !== url) video.src = url
+        startMediaVideoPlayback(video, key)
+      } else {
+        const stream = directStore.getIncomingMediaStream(key)
+        if (!stream) continue
+        if (video.srcObject !== stream) video.srcObject = stream
+        if (video.src) video.removeAttribute('src')
+        startMediaVideoPlayback(video, key)
+      }
+    }
+  })
+})
 
 /** 查看者：退出查看（停止拉流并通知共享者移除轨道；中转观看则关闭中转源） */
 const exitView = (fromId: string) => {

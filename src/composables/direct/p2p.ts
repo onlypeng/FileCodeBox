@@ -45,6 +45,12 @@ export function createDirectP2P(ctx: DirectConnectionContext, options: P2POption
     dc.onmessage = (e) => ctx.handleP2PDataMessage(e)
   }
 
+  /** 对端未回 msid 时的兜底流（targetId → 自建 MediaStream）。
+   *  某些发送端用 sender.replaceTrack 挂轨、或浏览器 SDP 不带 a=msid 时，
+   *  ontrack 的 e.streams 是空数组；旧实现直接跳过登记，查看方永远拿不到流，
+   *  表现为"看到对方在共享、点查看后画面全黑且没有任何报错"。 */
+  const fallbackStreams = new Map<string, MediaStream>()
+
   function makePCPair(targetId: string): RTCPeerConnection {
     const pc = new RTCPeerConnection(ctx.rtcConfig)
     // 多摄像头共享：video 轨道按到达顺序映射摄像头索引（发送端按 idx 顺序 addTrack）
@@ -58,14 +64,23 @@ export function createDirectP2P(ctx: DirectConnectionContext, options: P2POption
       setupP2PChannel(targetId, pc, e.channel)
     }
     pc.ontrack = (e) => {
-      // 远端媒体流（传屏幕/传视频）：多摄像头按 idx 存储，供房间页分路渲染
-      if (e.streams && e.streams[0]) {
-        if (e.track && e.track.kind === 'video') {
-          ctx.directStore.setIncomingMediaStream(targetId, e.streams[0], videoTrackIdx)
-          videoTrackIdx++
-        } else {
-          ctx.directStore.setIncomingMediaStream(targetId, e.streams[0], 0)
+      // 远端媒体流（传屏幕/传视频）：多摄像头按 idx 存储，供房间页分路渲染。
+      // e.streams 可能为空（对端没带 msid / 用 replaceTrack 挂轨）→ 按 target 自建兜底流，
+      // 绝不能因为拿不到 stream 就丢弃：那条轨道是查看方唯一的画面来源。
+      let stream: MediaStream | undefined = e.streams.length > 0 ? e.streams[0] : undefined
+      if (!stream) {
+        stream = fallbackStreams.get(targetId)
+        if (!stream) {
+          stream = new MediaStream()
+          fallbackStreams.set(targetId, stream)
         }
+        if (e.track && !stream.getTracks().includes(e.track)) stream.addTrack(e.track)
+      }
+      if (e.track && e.track.kind === 'video') {
+        ctx.directStore.setIncomingMediaStream(targetId, stream, videoTrackIdx)
+        videoTrackIdx++
+      } else {
+        ctx.directStore.setIncomingMediaStream(targetId, stream, 0)
       }
     }
     pc.onconnectionstatechange = () => {
@@ -85,6 +100,7 @@ export function createDirectP2P(ctx: DirectConnectionContext, options: P2POption
     const entry = ctx.p2p.get(targetId)
     if (!entry) return
     ctx.p2p.delete(targetId)
+    fallbackStreams.delete(targetId)
     if (entry.timer) clearTimeout(entry.timer)
     const waiters = entry.waiters.splice(0)
     for (const w of waiters) w(null)

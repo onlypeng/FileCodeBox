@@ -805,6 +805,65 @@ export function createDirectMedia(ctx: DirectConnectionContext) {
     return { ok: true }
   }
 
+  // ============ 拉流后的「画面到达」看门狗 ============
+  /** P2P 协商成功但媒体轨道没真正到达时，既不报错、也不会触发 connectionState=failed，
+   *  最终表现就是「点查看之后一直全黑」。这里给出确定性的兜底：给足时间仍收不到画面
+   *  → 主动切服务器中转，保证有画面优先于非要走 P2P。
+   *
+   *  判定口径必须是「轨道真的在送数据」，不能是「拿到了 MediaStream」：
+   *  协商半成功时 ontrack 照样触发、接收端也有 live 轨道对象，只是从未收到过 RTP —— 
+   *  这种情况下 videoWidth 恒为 0，浏览器把接收轨标记为 muted。 */
+  const mediaArrivalTimers = new Map<string, ReturnType<typeof setInterval>>()
+  /** 轮询：每 2s 一次，连续 3 次（约 6s）都没画面才回退，避免慢启动网络误判 */
+  const MEDIA_ARRIVAL_INTERVAL = 2000
+  const MEDIA_ARRIVAL_MAX_CHECKS = 3
+
+  /** 该共享者是否真的收到了视频数据（任一摄像头索引上有 live 且未静音的轨道） */
+  function hasLiveRemoteVideo(sharerId: string): boolean {
+    for (let idx = 0; idx < 4; idx++) {
+      const stream = ctx.directStore.getIncomingMediaStream(sharerId, idx)
+      if (!stream) continue
+      if (stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted && t.enabled)) return true
+    }
+    return false
+  }
+
+  function stopMediaArrivalWatch(sharerId: string) {
+    const timer = mediaArrivalTimers.get(sharerId)
+    if (timer) {
+      clearInterval(timer)
+      mediaArrivalTimers.delete(sharerId)
+    }
+  }
+
+  function startMediaArrivalWatch(sharerId: string) {
+    stopMediaArrivalWatch(sharerId)
+    let checks = 0
+    const timer = setInterval(() => {
+      checks++
+      // 已经出画面 → 结束监控
+      if (hasLiveRemoteVideo(sharerId)) {
+        stopMediaArrivalWatch(sharerId)
+        return
+      }
+      // 已退出查看 / 对方已停止共享 → 无需兜底
+      if (!ctx.directStore.viewingShares.includes(sharerId) || !ctx.directStore.activeShares[sharerId]) {
+        stopMediaArrivalWatch(sharerId)
+        return
+      }
+      if (checks < MEDIA_ARRIVAL_MAX_CHECKS) return
+      stopMediaArrivalWatch(sharerId)
+      console.warn('[direct] P2P 已协商但未收到画面，回退服务器中转')
+      ctx.directStore.addSystem(ctx.t('direct.file.p2pFallback'))
+      // 先拆掉这条"看着连通但没数据"的连接，避免 P2P 与中转两路画面同时出现；
+      // 同时清掉已登记的空流，否则界面上会留一个永远黑着的 P2P 卡片盖住中转画面。
+      if (p2pApi) p2pApi.removeP2P(sharerId)
+      ctx.directStore.clearIncomingMediaStream(sharerId)
+      requestMediaRelay(sharerId)
+    }, MEDIA_ARRIVAL_INTERVAL)
+    mediaArrivalTimers.set(sharerId, timer)
+  }
+
   /** 接收者：向共享者发起媒体拉流（声明接收媒体轨道 → 重新协商）。
    *  P2P 建立失败或协商失败时自动回退服务器中转（requestMediaRelay）。 */
   async function pullMedia(sharerId: string): Promise<boolean> {
@@ -861,6 +920,8 @@ export function createDirectMedia(ctx: DirectConnectionContext) {
       return requestMediaRelay(sharerId)
     }
     directStore.setViewingShare(sharerId)
+    // 画面到达监控：协商成功只是"开始谈"，轨道可能并没真发过来（见看门狗注释）
+    startMediaArrivalWatch(sharerId)
     return true
   }
 
@@ -1082,44 +1143,97 @@ export function createDirectMedia(ctx: DirectConnectionContext) {
     }
   }
 
+  /**
+   * 把本地共享轨道挂到「对端 offer 已协商的 m-line」上。
+   *
+   * 为什么不能用 addTrack：查看端用 `addTransceiver('video', { direction: 'recvonly' })`
+   * 声明了只收槽位，这些 transceiver 的 sender 上没有轨道。此时调用 addTrack，浏览器会
+   * 新建一条 m-line 而不是复用已有的 recvonly 槽位；而 answer 只能覆盖 offer 里出现过的
+   * m-line —— 新建的那条没有 mid、不会进 answer，轨道实际一发不出去。
+   * 表现就是：双方都显示连接正常、共享者也看到自己在共享，但查看方画面全黑，且没有任何报错。
+   *
+   * 正确做法：直接用槽位自身的 sender.replaceTrack() 把轨道塞进已协商的 m-line，
+   * 并把方向改成可发送（recvonly → sendrecv）。m-line 数量与 offer 完全一致，answer 天然合法。
+   * 只有对端声明的槽位不够用时（老版本/异常 SDP），才退回 addTrack 兜底。
+   */
+  async function attachLocalTracksToOffer(pc: RTCPeerConnection, local: MediaStream): Promise<void> {
+    const videoTracks: MediaStreamTrack[] = [...local.getVideoTracks()]
+    const audioTracks: MediaStreamTrack[] = [...local.getAudioTracks()]
+    // 附加摄像头（多摄共享，idx≥1，仅视频轨）按 idx 升序追加，与接收端槽位顺序一致
+    for (const idx of Array.from(ctx.localCameraStreams.keys()).sort((a, b) => a - b)) {
+      const extra = ctx.localCameraStreams.get(idx)
+      if (extra) videoTracks.push(...extra.getVideoTracks())
+    }
+    const transceivers = pc.getTransceivers().filter((tx) => tx.mid !== null && tx.sender)
+    const videoSlots = transceivers.filter((tx) => tx.receiver?.track?.kind === 'video')
+    const audioSlots = transceivers.filter((tx) => tx.receiver?.track?.kind === 'audio')
+
+    const attach = async (tx: RTCRtpTransceiver, track: MediaStreamTrack): Promise<boolean> => {
+      try {
+        await tx.sender.replaceTrack(track)
+        // recvonly（对端只收）→ sendrecv：既保留对端要继续收的语义，也让本端能发。
+        if (tx.direction === 'recvonly') tx.direction = 'sendrecv'
+        else if (tx.direction === 'inactive') tx.direction = 'sendonly'
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    /** 依次把轨道塞进空槽位；槽位不够则 addTrack 兜底（由调用方在 answer 后自检告警） */
+    const bind = async (tracks: MediaStreamTrack[], slots: RTCRtpTransceiver[]) => {
+      let cursor = 0
+      for (const track of tracks) {
+        let attached = false
+        while (cursor < slots.length) {
+          const tx = slots[cursor++]
+          if (tx.sender.track) continue // 槽位已被占用
+          attached = await attach(tx, track)
+          break
+        }
+        if (!attached) pc.addTrack(track, local)
+      }
+    }
+    await bind(videoTracks, videoSlots)
+    await bind(audioTracks, audioSlots)
+  }
+
   /** 应答方（共享者）：收到接收者的媒体 offer → 把本地共享轨道挂到该连接并回 answer。
-   *  采用标准协商顺序：先 setRemoteDescription(offer) 建立 m-line，再 addTrack 挂发送器，
-   *  最后 createAnswer。顺序颠倒（先 addTrack）在 m-line 数量与槽位不匹配时易抛错。 */
+   *  采用标准协商顺序：先 setRemoteDescription(offer) 建立 m-line，再挂轨道，最后 createAnswer。
+   *  顺序颠倒（先 addTrack）在 m-line 数量与槽位不匹配时易抛错。 */
   async function handleMediaOffer(msg: DirectWSMessage) {
     const fromId = msg.from_id
     if (!fromId || !msg.description) return
     const entry = ctx.p2p.get(fromId)
-    if (!entry || !entry.pc) return
+    if (!entry || !entry.pc) {
+      // 连接已被清理（对方重连 / 数据通道先断）：不发 answer 会让查看方永久黑屏且无提示，
+      // 直接给他建服务器中转，至少能看得到画面。
+      console.warn('[direct] media_offer 找不到对应连接，回退服务器中转')
+      void setupRelayForSubscriber(fromId)
+      return
+    }
     const pc = entry.pc
     try {
       // 1) 先应用远端 offer（建立/对齐 m-line）
       await pc.setRemoteDescription(msg.description)
-      // 2) 本端正在共享 → 将各路媒体轨道加入该连接。
-      //    主流（含音频）全部轨道 + 附加摄像头（idx≥1，仅视频轨）按 idx 顺序 addTrack，
-      //    接收端 ontrack 按到达顺序映射摄像头索引（主流=idx0，随后为附加路）。
+      // 2) 本端正在共享 → 把各路轨道挂到 offer 已协商的槽位上（不能用 addTrack，理由见
+      //    attachLocalTracksToOffer：会新建未协商的 m-line，轨道发不出去且无报错）。
       const local = ctx.localMediaStream.value
       if (local) {
-        const hasMedia = pc.getSenders().some((s) => s.track && local.getTracks().includes(s.track))
-        if (!hasMedia) {
-          for (const track of local.getTracks()) {
-            pc.addTrack(track, local)
-          }
-          // 附加摄像头：按 idx 升序 addTrack（与接收端槽位声明顺序一致）
-          const extraIdx = Array.from(ctx.localCameraStreams.keys()).sort((a, b) => a - b)
-          for (const idx of extraIdx) {
-            const extraStream = ctx.localCameraStreams.get(idx)
-            if (!extraStream) continue
-            for (const track of extraStream.getVideoTracks()) {
-              pc.addTrack(track, extraStream)
-            }
-          }
-        }
+        await attachLocalTracksToOffer(pc, local)
       }
       // 压缩：对视频发送器设置最大码率（按当前档位，WebRTC 编码硬限）
       if (p2pApi) p2pApi.capP2PVideoBitrate(pc, ctx.currentMediaPreset.value)
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
       ctx.sendSignal({ type: 'media_answer', target: fromId, description: pc.localDescription! })
+      // 3) 自检：answer 之后仍有「有轨道但没有 mid」的 transceiver，说明这条轨道没进协商
+      //    （槽位不足时 addTrack 兜底会走到这里）。对端永远收不到，主动切中转而不是让用户看黑屏。
+      const unnegotiated = pc.getTransceivers().some((tx) => tx.mid === null && !!tx.sender.track)
+      if (unnegotiated) {
+        console.warn('[direct] 存在未协商的媒体轨道，回退服务器中转')
+        void setupRelayForSubscriber(fromId)
+      }
     } catch (err) {
       // P2P 协商失败：静默会导致接收端黑屏无感知。打日志便于排查，
       // 并主动为该查看者建立服务器中转，让查看者仍能流式看到共享，而非黑屏。
@@ -1163,6 +1277,7 @@ export function createDirectMedia(ctx: DirectConnectionContext) {
   function handleMediaCancel(msg: DirectWSMessage) {
     const fromId = msg.from_id || ''
     if (!fromId) return
+    stopMediaArrivalWatch(fromId)
     const wasViewing = directStore.viewingShares.includes(fromId)
     const member = directStore.members.find((m) => m.client_id === fromId)
     const nickname = member?.nickname || '匿名'
@@ -1186,6 +1301,7 @@ export function createDirectMedia(ctx: DirectConnectionContext) {
 
   /** 查看者退出查看：本地停止拉流 + 通知共享者 + 重建与该成员的 P2P 连接 */
   function stopViewing(sharerId: string) {
+    stopMediaArrivalWatch(sharerId)
     const pull = mediaPullStreams.get(sharerId)
     if (pull) {
       for (const track of pull.getTracks()) track.stop()
