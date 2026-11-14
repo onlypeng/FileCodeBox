@@ -28,6 +28,31 @@ deliberate boundary: relay is a transport fallback, not a storage feature.
 - `directMaxRelaySize` caps a single relayed file (0 = unlimited)
 - `GET /admin/network/turn-check` verifies TURN connectivity from the admin panel
 
+## Screen / camera sharing
+
+The sharer advertises `media_available`; a member only starts receiving after clicking
+"View", so nothing is streamed to people who are not watching.
+
+Source order matches files: **P2P first, automatic fallback to server relay**. Neither path
+needs a user decision — the UI only shows a small "relay" badge for the current transport.
+
+Negotiation details that decide whether the viewer sees a picture at all:
+
+- Tracks must be attached to the **already negotiated receive slots** (`sender.replaceTrack`).
+  Using `addTrack` creates a new m-line outside the offer; the answer cannot carry it, so the
+  track is never sent — both sides look connected and the sharer sees a local preview, yet the
+  viewer stays on a black screen with no error.
+- The viewer needs an **arrival watchdog**: a finished negotiation does not mean frames are
+  flowing. When a receive track exists but no RTP ever arrives, `videoWidth` stays 0 and the
+  track is muted; after roughly six seconds without a real picture the client falls back to
+  the server relay instead of leaving the user staring at black.
+- P2P and relay are two independent containers that share one stream key. Switching must clear
+  the other source (`srcObject` takes precedence over `src`), otherwise the element keeps
+  playing the previous, already-ended stream.
+- Replacing the track behind an unchanged `<video>` element (reconnect, re-share, camera
+  switch) requires rebinding the new stream and calling `play()` again — one-shot per-element
+  initialisation is wrong here.
+
 ## File receive flow
 
 Two delivery modes, two different flows. This state machine is the single source of
