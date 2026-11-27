@@ -551,7 +551,7 @@ async def api_v1_config():
                     "chunk_upload": bool(getattr(settings, "enableChunk", 0)),
                     "guest_upload": bool(getattr(settings, "openUpload", 0)),
                     "admin_address_visible": bool(getattr(settings, "showAdminAddr", 0)),
-                    "admin_entry_visible": bool(getattr(settings, "showAdminEntry", 1)),
+                    "admin_entry_visible": bool(_flag01(getattr(settings, "showAdminEntry", 1))),
                     "expiration_modes": getattr(settings, "expireStyle", []),
                     "collection": True,
                     "room": True,
@@ -568,6 +568,27 @@ async def api_v1_config():
             },
         }
     )
+
+
+def _flag01(value, default: int = 1) -> int:
+    """把开关类配置归一成 0/1。
+
+    为什么不能直接 `1 if value else 0`：库里这个值可能是字符串 `"0"`（手工改库、
+    旧客户端、或某些表单序列化路径），而 `"0"` 在 Python 里是真值 —— 结果是后台
+    显示「已关闭」、首页照旧显示入口，管理员会认定开关坏了。这里按数值/语义
+    双路判定，只有明确表示"关"的值才归 0，其余保持开启语义（失败也不能误关，
+    否则管理员反而会丢掉唯一的后台入口）。
+    """
+    if isinstance(value, bool):
+        return 1 if value else 0
+    try:
+        return 0 if int(str(value).strip()) == 0 else 1
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip().lower()
+    if text in {"false", "off", "no", "disabled"}:
+        return 0
+    return default
 
 
 def _public_config_payload() -> dict:
@@ -597,7 +618,7 @@ def _public_config_payload() -> dict:
         # 首页底部「进入后台」图标入口开关（1=显示/0=隐藏）。注意键名用驼峰
         # 与其他公共配置保持一致 —— 同组的 show_admin_address 是历史遗留的蛇形
         # 命名，前端 toPublicConfig 按 showAdminAddr 读，两边对不上，等于一直没生效。
-        "showAdminEntry": 1 if getattr(settings, "showAdminEntry", 1) else 0,
+        "showAdminEntry": _flag01(getattr(settings, "showAdminEntry", 1)),
         "expiredRetentionStyle": getattr(settings, "expiredRetentionStyle", "day"),
         "expiredRetentionValue": getattr(settings, "expiredRetentionValue", 1),
         # 数量上限统一口径：前端与后端都以 maxSendFiles 为准。过去
