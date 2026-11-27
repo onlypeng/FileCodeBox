@@ -839,6 +839,7 @@ const onThemeChange = async (event: Event) => {
                 :label="t('manage.settings.maxTextLength')"
                 :min="1"
                 :suffix="t('common.chars')"
+                width="10rem"
               />
               <FormInput
                 v-model="config.fileTypeWhitelist"
