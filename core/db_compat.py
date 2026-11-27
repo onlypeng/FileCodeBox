@@ -8,16 +8,58 @@
 """
 from __future__ import annotations
 
+import os
 import re
 
 from tortoise import connections
 
 from core.settings import settings
 
+# 数据库连接参数的环境变量名。必须同时被"生成连接配置"（core.database）和
+# "判断方言"（本模块 db_type）使用：两处若各读一处，就会出现"连的是 MySQL、
+# 却按 SQLite 生成 DDL"这种自相矛盾的状态，报错还落在 SQL 语法上，极难定位。
+_DB_ENV = {
+    "dbType": "DB_TYPE",
+    "dbHost": "DB_HOST",
+    "dbPort": "DB_PORT",
+    "dbUser": "DB_USER",
+    "dbPassword": "DB_PASSWORD",
+    "dbName": "DB_NAME",
+    "dbSchema": "DB_SCHEMA",
+}
+
+
+def db_setting(name: str, default=None):
+    """读数据库连接参数，优先级：环境变量 > 库内配置 > 代码默认值。
+
+    为什么需要环境变量通道：`dbType` 自己就存在数据库的 KeyValue 表里。切到
+    MySQL 后新库是空的，读不到 dbType 就会回落到默认的 sqlite —— 进程这次连着
+    MySQL，下次重启却自己跳回 SQLite 文件库，且不报任何错。连接参数属于部署期
+    配置，不该被"配置存在库里"这个先有鸡还是先有蛋的问题绑住。
+
+    空字符串按"未设置"处理：`.env` 里留一行 `DB_PASSWORD=` 不应该把口令清空。
+    """
+    env_name = _DB_ENV.get(name)
+    if env_name:
+        raw = os.getenv(env_name)
+        if raw is not None and str(raw).strip() != "":
+            return str(raw).strip()
+    return getattr(settings, name, default)
+
 
 def db_type() -> str:
     """当前数据库类型：sqlite / postgres / mysql（未知按 sqlite 处理）。"""
-    return str(getattr(settings, "dbType", "sqlite") or "sqlite").strip().lower()
+    return str(db_setting("dbType", "sqlite") or "sqlite").strip().lower()
+
+
+def param_style() -> str:
+    """SQL 参数占位符：sqlite 用 `?`，mysql / postgres 用 `%s`。
+
+    **必须走这里而不是写死**：同一句 SQL 换库后占位符不对，报的是语法错误，
+    而位置往往离真正的原因很远。Tortoise 的 asyncpg 客户端内部会把 `%s`
+    翻译成 `$1`，所以 postgres 也用 `%s`。
+    """
+    return "?" if db_type() == "sqlite" else "%s"
 
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

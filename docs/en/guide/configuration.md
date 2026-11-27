@@ -206,6 +206,58 @@ the *entire* config object back, so the backend only rejects a request when a va
 changed, otherwise touching one unrelated switch would break the whole form. Inject these
 through `REDIS_URL`, `DB_TYPE`, etc. and restart.
 
+### Switching databases
+
+Resolution order for connection settings: **system env vars → `.env` in the repo root →
+in-database config → code defaults**. You must use one of the first two; editing the admin
+panel alone can never switch databases: `dbType` itself lives in the database, and "which
+database to connect to" has to be decided *before* connecting. Change only the admin value
+and the new database is empty, so `dbType` cannot be read and the app falls back to
+`sqlite` — the process talks to MySQL this run, then silently jumps back to the SQLite
+file on the next restart.
+
+```bash
+# 1) Prepare database and account. For MySQL you need an existing database;
+#    locally you can deploy a portable instance with:
+python .workbuddy/mysql_local.py install
+
+# 2) Put connection settings in .env (copy .env.example)
+#    DB_TYPE=mysql
+#    DB_HOST=127.0.0.1
+#    DB_PORT=3306
+#    DB_USER=fcb
+#    DB_PASSWORD=******
+#    DB_NAME=filecodebox
+
+# 3) Install a driver and restart
+pip install asyncmy     # or aiomysql (pure Python, no compiler needed)
+python main.py
+```
+
+**An empty database bootstraps itself.** When the target has no `filecodes` table, startup
+creates the latest schema straight from the models (`generate_schemas`) and records the 30+
+historical migrations as already included. Those migrations exist to patch and migrate old
+SQLite databases; they use `AUTOINCREMENT`, `PRAGMA table_info`, `?` placeholders and other
+SQLite-only syntax that fails immediately on MySQL — and an empty database does not need
+them. **Existing SQLite databases keep using the original migration chain unchanged.**
+
+**Switching does not carry old data over.** SQLite data stays in `data/filecodebox.db`;
+MySQL is a separate store, so the admin password, shares and rooms all start empty (files
+under `data/share` become orphaned from their records). Export and migrate first if you
+need to keep history.
+
+### Dialect differences
+
+Two places centralise everything database-specific — reuse them instead of hand-writing SQL:
+
+- `core/db_compat.py:db_type()` / `param_style()` — dialect and placeholders (SQLite uses
+  `?`, MySQL and PostgreSQL use `%s`; Tortoise's asyncpg client rewrites those to `$1`).
+- `core/db_compat.py:column_exists()/table_exists()/index_exists()` — schema probes used by
+  migrations.
+
+Startup logs a line like `部署形态: 数据库=mysql 多进程支持=...`, which is the quickest way
+to confirm which database is actually in use.
+
 ## Next steps
 
 - [Getting Started](/en/guide/getting-started) — deploy, env vars, reverse proxy, multi-instance

@@ -47,37 +47,49 @@ from core.settings import data_root
 _DB_FILE = os.path.join(data_root, "filecodebox.db")
 _STARTUP_LOCK_FILE = os.path.join(data_root, "filecodebox.startup.lock")
 
+def _cfg(name: str, default=None):
+    """读连接参数。真正的取值逻辑（环境变量 > 库内配置 > 默认值）在
+    `core.db_compat.db_setting`，那里与 `db_type()` 共用同一来源 ——
+    两处各读一处会出现"连 MySQL 却按 SQLite 生成 DDL"的自相矛盾状态。
+    """
+    from core.db_compat import db_setting
+
+    return db_setting(name, default)
+
+
 
 def get_db_config() -> dict:
-    """按后台配置的 dbType 生成连接配置。
+    """按数据库类型生成连接配置，参数取值优先级：环境变量 > 库内配置 > 代码默认值。
 
     - sqlite（默认）：本地文件，单写者，仅支持单进程部署
     - postgres：tortoise.backends.asyncpg
-    - mysql：tortoise.backends.mysql（需 asyncmy / aiomysql）
+    - mysql：tortoise.backends.mysql（驱动 asyncmy，回退 aiomysql）
+
+    环境变量（`DB_TYPE` / `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` /
+    `DB_NAME` / `DB_SCHEMA`）存在的意义见 `_DB_ENV` 上的注释：dbType 自己就存在库里，
+    只靠库内配置无法完成"换库"这个动作本身。
 
     多进程能力由 core.capabilities 按类型判定，不在连接层硬编码业务限制。
     """
-    from core.settings import settings
-
-    db_type = str(getattr(settings, "dbType", "sqlite") or "sqlite").strip().lower()
+    db_type = str(_cfg("dbType", "sqlite") or "sqlite").strip().lower()
 
     if db_type == "postgres":
         credentials = {
-            "host": getattr(settings, "dbHost", "127.0.0.1") or "127.0.0.1",
-            "port": int(getattr(settings, "dbPort", 5432) or 5432),
-            "user": getattr(settings, "dbUser", "") or "",
-            "password": getattr(settings, "dbPassword", "") or "",
-            "database": getattr(settings, "dbName", "filecodebox") or "filecodebox",
-            "schema": getattr(settings, "dbSchema", "public") or "public",
+            "host": _cfg("dbHost", "127.0.0.1") or "127.0.0.1",
+            "port": int(_cfg("dbPort", 5432) or 5432),
+            "user": _cfg("dbUser", "") or "",
+            "password": _cfg("dbPassword", "") or "",
+            "database": _cfg("dbName", "filecodebox") or "filecodebox",
+            "schema": _cfg("dbSchema", "public") or "public",
         }
         engine = "tortoise.backends.asyncpg"
     elif db_type == "mysql":
         credentials = {
-            "host": getattr(settings, "dbHost", "127.0.0.1") or "127.0.0.1",
-            "port": int(getattr(settings, "dbPort", 3306) or 3306),
-            "user": getattr(settings, "dbUser", "") or "",
-            "password": getattr(settings, "dbPassword", "") or "",
-            "database": getattr(settings, "dbName", "filecodebox") or "filecodebox",
+            "host": _cfg("dbHost", "127.0.0.1") or "127.0.0.1",
+            "port": int(_cfg("dbPort", 3306) or 3306),
+            "user": _cfg("dbUser", "") or "",
+            "password": _cfg("dbPassword", "") or "",
+            "database": _cfg("dbName", "filecodebox") or "filecodebox",
         }
         engine = "tortoise.backends.mysql"
     else:
@@ -161,30 +173,114 @@ async def db_startup_lock():
         lock_file.close()
 
 
+# migrates 记账表的建表语句。不能只有 SQLite 一套：AUTOINCREMENT、SERIAL、
+# AUTO_INCREMENT 是三家各自的方言，写错的表现都是启动第一条 SQL 就报语法错误。
+_MIGRATES_DDL = {
+    "mysql": """
+        CREATE TABLE IF NOT EXISTS migrates (
+            id INT NOT NULL AUTO_INCREMENT,
+            migration_file VARCHAR(255) NOT NULL,
+            executed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_migrates_migration_file (migration_file)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    "postgres": """
+        CREATE TABLE IF NOT EXISTS migrates (
+            id SERIAL PRIMARY KEY,
+            migration_file VARCHAR(255) NOT NULL UNIQUE,
+            executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """,
+    "sqlite": """
+        CREATE TABLE IF NOT EXISTS migrates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            migration_file VARCHAR(255) NOT NULL UNIQUE,
+            executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """,
+}
+
+
+def _collect_migration_files() -> list[str]:
+    """收集迁移文件并按文件名字典序排列（执行顺序由文件名决定）。"""
+    migration_files: list[str] = []
+    for root, dirs, _ in os.walk("apps"):
+        if "migrations" in dirs:
+            migration_files.extend(
+                glob.glob(os.path.join(root, "migrations", "migrations_*.py"))
+            )
+    migration_files.sort()
+    return migration_files
+
+
+async def _mark_all_migrations_applied() -> None:
+    """把全部历史迁移登记为"已包含"（仅用于空库直接建表之后）。"""
+    from core.db_compat import param_style
+
+    conn = Tortoise.get_connection("default")
+    placeholder = param_style()
+    migration_files = _collect_migration_files()
+    for path in migration_files:
+        await conn.execute_query(
+            f"INSERT INTO migrates (migration_file) VALUES ({placeholder})",
+            [os.path.basename(path)],
+        )
+    logger.info(f"空库初始化完成，已登记 {len(migration_files)} 个历史迁移为已包含")
+
+
+async def _bootstrap_empty_database() -> bool:
+    """空库直接按模型建出最新结构；返回是否走了这条路径。
+
+    **为什么需要**：已有的 30 多个迁移是为"已上线的 SQLite 老库补列 / 搬数据"写的，
+    里面大量 `AUTOINCREMENT`、`PRAGMA table_info`、`?` 占位符，在 MySQL 上第一条
+    就会失败。而这些语句在**空库**上本来就没有意义 —— 空库需要的只是"最新结构"，
+    那恰好是 `generate_schemas()` 能直接给出的。
+
+    **为什么只对非 sqlite 生效**：SQLite 全新库走"迁移链一路建表"是既有且已被验证
+    的路径，改成 generate_schemas 属于行为变更，与"支持 MySQL"无关，不动它。
+
+    **为什么建完要把迁移标记为已执行**：否则第二次启动会走进 `execute_migrations`，
+    在 MySQL 上执行 SQLite 方言的补丁而失败。标记的含义是"这些补丁的终态已由
+    generate_schemas 直接达成"，不是"跳过了迁移"。
+    """
+    from core.db_compat import db_type, table_exists
+
+    kind = db_type()
+    if kind == "sqlite":
+        return False
+    if await table_exists("filecodes"):
+        return False
+
+    logger.info(f"检测到空的 {kind} 数据库，直接按模型创建最新表结构")
+    await Tortoise.generate_schemas()
+    await _mark_all_migrations_applied()
+    return True
+
+
 async def init_db():
     """初始化连接与表结构，允许多次调用（靠 `Tortoise._inited` 短路）。
 
-    副作用：建 `migrates` 表并执行迁移。失败原样向上抛 —— 结构不对继续跑只会
-    在查询时才报更费解的错，宁可启动失败。
+    副作用：建 `migrates` 表；空库按模型建表，老库执行迁移。
+    失败原样向上抛 —— 结构不对继续跑只会在查询时报更费解的错，宁可启动失败。
     """
+    from core.db_compat import db_type
+
     try:
         db_config = get_db_config()
 
         if not Tortoise._inited:
             await Tortoise.init(config=db_config)
 
-        async with db_startup_lock():
-            # 创建migrations表
-            await Tortoise.get_connection("default").execute_script("""
-                CREATE TABLE IF NOT EXISTS migrates (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    migration_file VARCHAR(255) NOT NULL UNIQUE,
-                    executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        kind = db_type()
 
-            # 执行迁移
-            await execute_migrations()
+        async with db_startup_lock():
+            await Tortoise.get_connection("default").execute_script(
+                _MIGRATES_DDL.get(kind, _MIGRATES_DDL["sqlite"])
+            )
+
+            if not await _bootstrap_empty_database():
+                await execute_migrations()
 
     except Exception as e:
         logger.error(f"数据库初始化失败: {str(e)}")
@@ -201,24 +297,21 @@ async def execute_migrations():
       因为"记录文件"与"执行完成"之间有窗口：执行成功但记账失败时会重试。
     - 任一迁移失败即中止并向上抛，后续迁移不会执行 —— 迁移之间有依赖时
       顺序必须是显式的（靠文件名的字典序前缀，如 migrations_001_...）。
+    - 记账 SQL 的占位符按方言取（`core.db_compat.param_style`），不能写死 `?`。
     """
-    try:
-        # 收集迁移文件
-        migration_files = []
-        for root, dirs, files in os.walk("apps"):
-            if "migrations" in dirs:
-                migration_path = os.path.join(root, "migrations")
-                migration_files.extend(glob.glob(os.path.join(migration_path, "migrations_*.py")))
+    from core.db_compat import param_style
 
-        # 按文件名排序
-        migration_files.sort()
+    try:
+        migration_files = _collect_migration_files()
+        conn = Tortoise.get_connection("default")
+        placeholder = param_style()
 
         for migration_file in migration_files:
             file_name = os.path.basename(migration_file)
 
             # 检查是否已执行
-            executed = await Tortoise.get_connection("default").execute_query(
-                "SELECT id FROM migrates WHERE migration_file = ?", [file_name]
+            executed = await conn.execute_query(
+                f"SELECT id FROM migrates WHERE migration_file = {placeholder}", [file_name]
             )
 
             if not executed[1]:
@@ -230,8 +323,8 @@ async def execute_migrations():
                     if hasattr(migration_module, "migrate"):
                         await migration_module.migrate()
                         # 记录执行
-                        await Tortoise.get_connection("default").execute_query(
-                            "INSERT INTO migrates (migration_file) VALUES (?)",
+                        await conn.execute_query(
+                            f"INSERT INTO migrates (migration_file) VALUES ({placeholder})",
                             [file_name]
                         )
                         logger.info(f"迁移完成: {file_name}")

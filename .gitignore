@@ -172,3 +172,6 @@ frontend_dist/assets_old*/
 # 测试用的临时库目录（不进系统 %TEMP%，避免被批量删除保护拦住收尾清理，见 tests/conftest.py）
 .pytest_tmp/
 docs/.vitepress/dist_old*/
+
+# 本地环境变量（数据库连接等）：每台机器不同，不入库；模板见 .env.example
+.env

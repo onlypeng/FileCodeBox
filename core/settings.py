@@ -33,9 +33,45 @@ KeyValue 的 JSON，库中既有 1/0 也有 True/False、`admin.schemas` 全是 
 写进 `docs/` 与后台提示，而不是在这里引入订阅机制。
 """
 from pathlib import Path
+import os
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 data_root = BASE_DIR / "data"
+
+
+def _load_dotenv(path: Path) -> None:
+    """极简 .env 加载：`KEY=VALUE`，忽略空行与 `#` 开头的行。
+
+    **为什么需要**：数据库连接参数不能只存在库里 —— `dbType` 本身就是库内配置，
+    而"连哪个库"必须在连库之前决定，这是个先有鸡还是先有蛋的问题。环境变量能解决，
+    但每次启动都手打一长串不现实；项目又不该为此引入 python-dotenv 这种依赖。
+    二十行足够覆盖"本地放一份 .env 指向测试库"这个用途。
+
+    **不覆盖已有环境变量**（`setdefault`）：CI / 容器里显式注入的值优先级更高，
+    仓库里遗留的 .env 不应该悄悄改掉它们。也不做变量展开与引号转义之外的处理。
+    """
+    if not path.is_file():
+        return
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    for line in content.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+# 必须在 DEFAULT_CONFIG 与任何 get_db_config() 之前执行：连接参数要靠它引导。
+_load_dotenv(BASE_DIR / ".env")
 
 # 导入期就建目录（本模块有副作用）：数据库文件、房间缓存根目录、签名密钥持久化文件
 # 都挂在它下面，等到首次写文件再 mkdir 会让这些路径在冷启动时随机失败。

@@ -1,4 +1,11 @@
 # 测试共享夹具：初始化独立临时 SQLite 数据库，并挂载分享路由
+import os
+
+# 必须在导入任何项目模块之前钉住：core.settings 导入期会加载仓库根的 .env，
+# 而本地开发可能把 .env 指向 MySQL。回归测试一律用独立的临时 SQLite，
+# 不能因为一份本地 .env 就变成"跑测试时连开发库"。
+os.environ["DB_TYPE"] = "sqlite"
+
 import asyncio
 import itertools
 import shutil

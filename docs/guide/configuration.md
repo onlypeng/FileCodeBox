@@ -189,6 +189,50 @@ https://scan.example.com/check
 后端只在值真的改变时返回 400，避免动了一个无关开关就阻断整个表单。
 这些参数请通过环境变量 `REDIS_URL`、`DB_TYPE` 等注入后重启。
 
+### 切换数据库
+
+连接参数的取值优先级：**系统环境变量 → 仓库根 `.env` → 后台库内配置 → 代码默认值**。
+前两者至少要用一个，不能只改后台设置：`dbType` 自身就存在数据库里，而"连哪个库"
+必须在连库之前决定。只改后台值时，新库是空的、读不到 `dbType`，于是回落到 `sqlite`
+——进程这次连着 MySQL，下次重启却自己跳回 SQLite 文件库，而且不报任何错。
+
+```bash
+# 1) 准备库与账号。MySQL 需先建库；本机可用脚本一键部署免安装实例：
+python .workbuddy/mysql_local.py install
+
+# 2) 写连接参数（复制 .env.example 为 .env）
+#    DB_TYPE=mysql
+#    DB_HOST=127.0.0.1
+#    DB_PORT=3306
+#    DB_USER=fcb
+#    DB_PASSWORD=******
+#    DB_NAME=filecodebox
+
+# 3) 安装驱动后重启
+pip install asyncmy     # 或 aiomysql（纯 Python，无需编译）
+python main.py
+```
+
+**空库会自动建表。** 目标库没有 `filecodes` 表时，启动按模型直接建出最新结构
+（`generate_schemas`），并把 30 多个历史迁移登记为"已包含"。那些迁移是为老 SQLite
+库补列 / 搬数据写的，用了 `AUTOINCREMENT`、`PRAGMA table_info`、`?` 占位符等 SQLite
+方言，在 MySQL 上第一条就会失败，而空库本来也不需要它们。**已有数据的 SQLite 库仍走
+原迁移链，行为不变。**
+
+**切换不会带走旧数据。** SQLite 的数据仍在 `data/filecodebox.db`，MySQL 是另一套独立
+存储：管理员口令、分享记录、房间都会从零开始（`data/share` 下的物理文件与其数据库
+记录会脱节）。需要沿用历史数据时，请在切换前自行导出迁移。
+
+### 数据库方言差异
+
+代码里与库相关的判断集中在两处，新增 SQL 时应复用而不是自己写：
+
+- `core/db_compat.py:db_type()` / `param_style()` —— 方言与占位符（SQLite 用 `?`，
+  MySQL / PostgreSQL 用 `%s`；Tortoise 的 asyncpg 客户端内部会转成 `$1`）。
+- `core/db_compat.py:column_exists()/table_exists()/index_exists()` —— 迁移里的结构判断。
+
+启动日志会打印 `部署形态: 数据库=mysql 多进程支持=...`，可用来确认实际连的是哪个库。
+
 ## 下一步
 
 - [快速开始](/guide/getting-started) - 部署、环境变量、反向代理、多实例
