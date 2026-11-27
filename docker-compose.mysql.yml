@@ -1,0 +1,77 @@
+# 「应用 + MySQL」一键启动栈。
+#
+# 用法（两条命令，缺一不可）：
+#   cp .env.mysql.example .env.mysql        # 然后填掉 JWT_SECRET / ENCRYPTION_KEY / 两个口令
+#   docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
+#
+# 为什么必须 --env-file .env.mysql：compose 默认读同目录 .env，而那份文件是**本地开发**用的
+# （DB_HOST=127.0.0.1 指向宿主机上的库）。容器里的库地址必须是服务名 mysql，两套生命周期
+# 不同的配置塞进同一个文件必然互相覆盖。所以本文件里应用的 DB_HOST/DB_PORT 是写死的，
+# 只有"密钥与口令"从环境插值 —— 少了 --env-file 会因 :? 强制展开直接失败，不会带着错配置起来。
+#
+# 镜像：默认用 Docker Hub 上的官方镜像；改过源码想自己构建就加 --build。
+services:
+  mysql:
+    image: mysql:8.0
+    # 服务端默认字符集必须显式指定为 utf8mb4：MySQL 8 的服务端默认值随发行版镜像可能不同，
+    # 而 latin1 存中文会在写入阶段直接报错（不是显示乱码那么温和）。表结构由应用建，
+    # 因此库级默认值就是所有业务表的实际字符集。
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env.mysql 中设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-filecodebox}
+      MYSQL_USER: ${MYSQL_USER:-fcb}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env.mysql 中设置 MYSQL_PASSWORD}
+    volumes:
+      - fcb-mysql:/var/lib/mysql
+    # 应用启动时会立刻连库，连不上就按设计直接启动失败（结构不对硬跑只会报更难懂的错）。
+    # 所以这里必须做就绪探针 + depends_on 的 service_healthy，而不是只靠 restart 重试 ——
+    # MySQL 首次初始化目录要几十秒，期间端口已 Listen 但拒绝认证，靠重试会刷一屏连接错误。
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysql --protocol=TCP -h 127.0.0.1 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD" -D "$$MYSQL_DATABASE" -e 'SELECT 1' >/dev/null 2>&1
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+    # 刻意不映射端口：数据库只需被同网络的 filecodebox 访问，暴露到宿主机等于把它挂到公网扫描面。
+    # 确实要用本机客户端连，临时加一行 "3306:3306" 即可，别长期保留。
+
+  filecodebox:
+    image: ${FCB_IMAGE:-onlypeng/filecodebox:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # 安全加固：未设置时 compose 直接拒绝启动，避免回退到默认口令派生的弱密钥。
+      JWT_SECRET: ${JWT_SECRET:?请在 .env.mysql 中设置 JWT_SECRET（openssl rand -hex 32）}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?请在 .env.mysql 中设置 ENCRYPTION_KEY（openssl rand -hex 32）}
+      # 数据库连接必须走环境变量：dbType 自身就存在库里，"连哪个库"要在连库之前决定。
+      # 空库启动会自动按模型建出最新表结构，并把历史迁移登记为已包含（见 core/database.py）。
+      DB_TYPE: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${MYSQL_USER:-fcb}
+      DB_PASSWORD: ${MYSQL_PASSWORD:?请在 .env.mysql 中设置 MYSQL_PASSWORD}
+      DB_NAME: ${MYSQL_DATABASE:-filecodebox}
+      # 保持单进程：多 worker 需同时满足「数据库可并发写」与「集群已启用（配 redisUrl）」，
+      # 只把 WORKERS 调大而没配 Redis 时启动日志会打 ERROR。要扩就在应用里配集群，不是改这里。
+      WORKERS: "1"
+    volumes:
+      - fcb-data:/app/data
+    ports:
+      - "12345:12345"
+    restart: unless-stopped
+
+volumes:
+  fcb-data:
+    external: false
+  fcb-mysql:
+    external: false

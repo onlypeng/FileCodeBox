@@ -109,6 +109,21 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
 ```
 
+### docker-compose + MySQL
+
+SQLite is the default (single file, no external dependency). For MySQL you **do not need a
+different image** — the same image already contains the driver, and `docker-compose.mysql.yml`
+brings it up alongside `mysql:8.0`:
+
+```bash
+cp .env.mysql.example .env.mysql     # fill JWT_SECRET / ENCRYPTION_KEY / both MySQL passwords
+docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
+```
+
+The first start hits an empty database and creates the full schema. Data lives in the named
+volumes `fcb-mysql` and `fcb-data`, and the database port is not published to the host.
+See [Switching databases](./docs/en/guide/configuration.md#switching-databases) for details.
+
 ### Run from source
 
 ```bash

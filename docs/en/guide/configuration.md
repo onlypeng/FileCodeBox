@@ -246,6 +246,46 @@ MySQL is a separate store, so the admin password, shares and rooms all start emp
 under `data/share` become orphaned from their records). Export and migrate first if you
 need to keep history.
 
+### MySQL with Docker
+
+The image already ships the MySQL driver (the build asserts `asyncmy` imports), so there is
+**no separate MySQL image** — switching databases means changing environment variables.
+`docker-compose.mysql.yml` brings the app up together with `mysql:8.0`:
+
+```bash
+cp .env.mysql.example .env.mysql      # fill in JWT_SECRET / ENCRYPTION_KEY and both MySQL passwords
+docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
+```
+
+Deliberate choices:
+
+- `--env-file .env.mysql` is required. The `.env` next to it belongs to local development
+  (`DB_HOST=127.0.0.1`); inside the container the database must be reached by the service
+  name `mysql`. Keeping them apart means a missing `--env-file` fails loudly through `:?`
+  instead of starting with the wrong address.
+- The database port is not published to the host — it is only reachable on the compose
+  network. Data lives in the named volume `fcb-mysql`.
+- The app waits for the MySQL healthcheck. Initialising the data directory takes tens of
+  seconds, during which the port is listening but rejects authentication; relying on restart
+  retries alone floods the log with connection errors.
+- First start sees an empty database and creates the full schema (see the previous section).
+  On restart the table existence is checked before the DDL runs, so nothing is re-executed.
+
+When you change the source and want to build locally, pass `--build` and set `FCB_IMAGE` to
+a local tag.
+
+If you already run MySQL and only want the app container, inject the variables directly (the
+database must exist, and the account needs permission to create tables):
+
+```bash
+docker run -d --restart always -p 12345:12345 \
+  -v /opt/FileCodeBox:/app/data \
+  -e JWT_SECRET=... -e ENCRYPTION_KEY=... \
+  -e DB_TYPE=mysql -e DB_HOST=10.0.0.5 -e DB_PORT=3306 \
+  -e DB_USER=fcb -e DB_PASSWORD=****** -e DB_NAME=filecodebox \
+  --name filecodebox onlypeng/filecodebox:latest
+```
+
 ### Dialect differences
 
 Two places centralise everything database-specific — reuse them instead of hand-writing SQL:

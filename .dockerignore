@@ -20,8 +20,16 @@ __pycache__
 *.pyc
 *.pyo
 .pytest_cache
+.pytest_tmp/
 .coverage
 htmlcov/
+
+# Environment files
+# 必须排除：Dockerfile 是 COPY . .，而 core/settings.py 启动时会读 .env。本地 .env 里
+# DB_HOST=127.0.0.1 指向宿主机，打进镜像后"容器默认连本机数据库"必然失败；同时它含
+# 数据库口令与管理员密钥，属于不该出现在镜像层里的东西。容器内配置一律走 -e / compose。
+.env
+.env.*
 
 # macOS
 .DS_Store
@@ -43,6 +51,7 @@ data/
 # Docker
 Dockerfile
 docker-compose.yml
+docker-compose.mysql.yml
 .dockerignore
 
 # Claude

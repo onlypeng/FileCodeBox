@@ -109,6 +109,19 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
 ```
 
+### docker-compose + MySQL
+
+默认用 SQLite（单文件、零外部依赖）。需要 MySQL 时**不用换镜像**：同一个镜像内置了驱动，
+仓库里的 `docker-compose.mysql.yml` 会把应用与 `mysql:8.0` 一起拉起来。
+
+```bash
+cp .env.mysql.example .env.mysql     # 填 JWT_SECRET / ENCRYPTION_KEY / 两个 MySQL 口令
+docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
+```
+
+首次启动连的是空库，会自动建出全部表；数据分别落在命名卷 `fcb-mysql` 与 `fcb-data`，
+数据库端口不对宿主机映射。参数细节见[切换数据库](./docs/guide/configuration.md#切换数据库)。
+
 ### 手动运行
 
 ```bash

@@ -20,9 +20,19 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 这种「局部静默不可用」在容器日志里看不出来，所以在构建阶段就让它直接失败。
 RUN python -c "import uvicorn, websockets; print('websocket protocol OK')"
 
+# 构建期自检：MySQL 驱动（asyncmy）同样是"缺了也能启动、只在切库时才炸"的类型 ——
+# 镜像照样跑 SQLite，等运维把 DB_TYPE 改成 mysql 后启动直接 ModuleNotFoundError，
+# 而那一刻通常正在生产环境切库。所以和 websockets 一样在构建阶段就断言。
+RUN python -c "import asyncmy; print('mysql driver OK')"
+
 # 环境变量配置
 # JWT_SECRET: 签名密钥，设置后修改管理员密码不会使已登录 Token 失效（留空则回退到管理员口令）
 # ENCRYPTION_KEY: 敏感配置（S3/WebDAV 等凭据）的加密密钥，强烈建议生产环境配置（留空则从管理员口令派生）
+#
+# 数据库默认 SQLite（/app/data/filecodebox.db），镜像已内置 mysql 驱动，切换只需注入
+# DB_TYPE=mysql + DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME 后再启动，无需换镜像。
+# 必须走环境变量而不是后台"系统设置"：dbType 自身就存在库里，连哪个库要在连库之前决定。
+# 一条命令拉起「应用 + MySQL」的完整栈见 docker-compose.mysql.yml。
 ENV HOST="0.0.0.0" \
     PORT=12345 \
     WORKERS=1 \

@@ -175,3 +175,5 @@ docs/.vitepress/dist_old*/
 
 # 本地环境变量（数据库连接等）：每台机器不同，不入库；模板见 .env.example
 .env
+# MySQL 版 compose 的环境文件（含口令），模板见 .env.mysql.example
+.env.mysql

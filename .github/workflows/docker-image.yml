@@ -10,6 +10,11 @@ name: Build and publish Docker image
 #     目标为 <DOCKER_USERNAME>/filecodebox（本仓库文档写的是 onlypeng/filecodebox:latest，
 #     因此 DOCKER_USERNAME 需为 onlypeng，否则文档里的镜像地址将不存在）。
 #     未配置时跳过，不会产生类似 "/filecodebox" 的非法镜像名。
+#
+# 两个 job：
+#   build                —— 多架构构建并推送（发布物）
+#   mysql-compose-smoke  —— 用真实 MySQL 跑一遍 compose 栈并校验空库建表 / 重启幂等
+#                           （可用性门禁，只构建 amd64 且不推送）
 
 on:
   push:
@@ -154,3 +159,116 @@ jobs:
           echo "Digest: ${{ steps.build.outputs.digest }}"
           echo "Published tags:"
           echo "${{ steps.meta.outputs.tags }}"
+
+  # 部署形态门禁：同一个镜像靠环境变量就能跑 MySQL，这条 job 用真实 MySQL 证明它成立。
+  #
+  # 为什么不做成两个镜像：MySQL 支持是"驱动 + 连接参数"的差异，不是两套代码。
+  # 分裂成 filecodebox:mysql 与 filecodebox:sqlite 会让两条产物各自漂移，
+  # 而用户切换数据库本来只是改几个环境变量的事。
+  #
+  # 这里验证的是 compose 交付物本身：全新 MySQL 空库 → 应用自动建表并登记迁移 →
+  # /health 报 database=true → 重启后不重复建表、不打驱动噪音。
+  mysql-compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare env file
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo "ENCRYPTION_KEY=$(openssl rand -hex 32)"
+            echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 16)"
+            echo "MYSQL_PASSWORD=$(openssl rand -hex 16)"
+            echo "MYSQL_DATABASE=filecodebox"
+            echo "MYSQL_USER=fcb"
+            # 用本次构建的本地镜像，不走 Docker Hub 上可能过期的 latest
+            echo "FCB_IMAGE=filecodebox:mysql-smoke"
+          } > .env.mysql
+          sed 's/=.*/=***/' .env.mysql   # 只回显键名，避免口令进日志
+
+      - name: Build image
+        shell: bash
+        run: docker build -t filecodebox:mysql-smoke .
+
+      - name: Start stack (app + MySQL)
+        shell: bash
+        run: docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
+
+      - name: Wait for healthy with MySQL backend
+        shell: bash
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 60); do
+            body=$(curl -fsS http://127.0.0.1:12345/health || true)
+            if printf '%s' "$body" | grep -q '"database":true'; then
+              echo "健康检查通过：$body"
+              exit 0
+            fi
+            echo "等待中（$i/60）：${body:-无响应}"
+            sleep 5
+          done
+          echo "::error::90 秒内未拿到 database=true"
+          docker compose -f docker-compose.mysql.yml --env-file .env.mysql logs --no-color --tail=200
+          exit 1
+
+      - name: Verify schema and data path
+        shell: bash
+        run: |
+          set -euo pipefail
+          source .env.mysql
+          tables=$(docker compose -f docker-compose.mysql.yml --env-file .env.mysql exec -T mysql \
+            mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -D "$MYSQL_DATABASE" -N -B -e 'SHOW TABLES')
+          echo "$tables"
+          for t in filecodes fileitem migrates keyvalue; do
+            printf '%s\n' "$tables" | grep -qx "$t" || {
+              echo "::error::空库没有建出表 $t，generate_schemas 未生效"; exit 1; }
+          done
+          migrations=$(docker compose -f docker-compose.mysql.yml --env-file .env.mysql exec -T mysql \
+            mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -D "$MYSQL_DATABASE" -N -B -e 'SELECT COUNT(*) FROM migrates')
+          echo "已登记历史迁移：$migrations 条"
+          test "$migrations" -gt 0 || { echo "::error::迁移未登记，重启会重跑 SQLite 方言补丁"; exit 1; }
+
+      - name: Restart must be idempotent
+        shell: bash
+        run: |
+          set -uo pipefail
+          docker compose -f docker-compose.mysql.yml --env-file .env.mysql restart filecodebox
+          ok=0
+          for i in $(seq 1 40); do
+            body=$(curl -fsS http://127.0.0.1:12345/health || true)
+            if printf '%s' "$body" | grep -q '"database":true'; then ok=1; break; fi
+            sleep 3
+          done
+          test "$ok" = 1 || {
+            echo "::error::重启后未恢复健康"
+            docker compose -f docker-compose.mysql.yml --env-file .env.mysql logs --no-color --tail=200 filecodebox
+            exit 1; }
+          logs=$(docker compose -f docker-compose.mysql.yml --env-file .env.mysql logs --no-color filecodebox || true)
+          # asyncmy 对 CREATE TABLE IF NOT EXISTS 命中已存在表会打裸 WARNING，
+          # 它每次重启都会出现、看起来像迁移失败。启动流程已改为先判存在再建，此处固化为断言。
+          if printf '%s' "$logs" | grep -q "already exists"; then
+            echo "::error::重启日志出现 already exists 噪音，说明建表前未判存在"
+            printf '%s\n' "$logs" | tail -40
+            exit 1
+          fi
+          if printf '%s' "$logs" | grep -qi "数据库初始化失败\|Traceback"; then
+            echo "::error::重启日志存在初始化异常"
+            printf '%s\n' "$logs" | tail -40
+            exit 1
+          fi
+          echo "重启幂等，无迁移报错、无驱动噪音"
+
+      - name: Dump logs on failure
+        if: failure()
+        shell: bash
+        run: docker compose -f docker-compose.mysql.yml --env-file .env.mysql logs --no-color --tail=300
+
+      - name: Tear down
+        if: always()
+        shell: bash
+        run: docker compose -f docker-compose.mysql.yml --env-file .env.mysql down -v

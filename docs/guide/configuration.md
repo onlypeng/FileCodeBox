@@ -223,6 +223,41 @@ python main.py
 存储：管理员口令、分享记录、房间都会从零开始（`data/share` 下的物理文件与其数据库
 记录会脱节）。需要沿用历史数据时，请在切换前自行导出迁移。
 
+### Docker 部署 MySQL
+
+镜像里已经装了 MySQL 驱动（构建期会断言 `asyncmy` 可导入），所以**没有单独的 MySQL 镜像**：
+切换数据库就是换一组环境变量，镜像不变。仓库提供的 `docker-compose.mysql.yml` 会把应用和
+`mysql:8.0` 一起拉起来：
+
+```bash
+cp .env.mysql.example .env.mysql      # 填 JWT_SECRET / ENCRYPTION_KEY / 两个口令
+docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
+```
+
+几个刻意的取舍：
+
+- `--env-file .env.mysql` 不能省。同目录的 `.env` 是本地开发用的（`DB_HOST=127.0.0.1`），
+  容器里的库地址必须是服务名 `mysql`；两份配置分开，漏了 `--env-file` 会因 `:?` 强制展开
+  直接拒绝启动，而不是带着错地址起来。
+- 数据库端口不对宿主机映射，只在 compose 内网可达；数据落在命名卷 `fcb-mysql`。
+- 应用等 `mysql` 健康检查通过才启动。MySQL 首次初始化目录要几十秒，期间端口已监听但拒绝
+  认证，只靠 restart 重试会刷一屏连接错误。
+- 首次启动连的是空库，会自动建表并登记历史迁移（见上一节）；重启时先判表存在再建，
+  不会重复执行 DDL。
+
+改过源码要自己构建时，用 `--build` 并把 `FCB_IMAGE` 设成本地标签即可。
+
+已经有现成 MySQL、只想要一个应用容器时，直接注入环境变量即可（库必须先建好，账号需要有建表权限）：
+
+```bash
+docker run -d --restart always -p 12345:12345 \
+  -v /opt/FileCodeBox:/app/data \
+  -e JWT_SECRET=... -e ENCRYPTION_KEY=... \
+  -e DB_TYPE=mysql -e DB_HOST=10.0.0.5 -e DB_PORT=3306 \
+  -e DB_USER=fcb -e DB_PASSWORD=****** -e DB_NAME=filecodebox \
+  --name filecodebox onlypeng/filecodebox:latest
+```
+
 ### 数据库方言差异
 
 代码里与库相关的判断集中在两处，新增 SQL 时应复用而不是自己写：

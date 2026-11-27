@@ -264,7 +264,7 @@ async def init_db():
     副作用：建 `migrates` 表；空库按模型建表，老库执行迁移。
     失败原样向上抛 —— 结构不对继续跑只会在查询时报更费解的错，宁可启动失败。
     """
-    from core.db_compat import db_type
+    from core.db_compat import db_type, table_exists
 
     try:
         db_config = get_db_config()
@@ -275,9 +275,15 @@ async def init_db():
         kind = db_type()
 
         async with db_startup_lock():
-            await Tortoise.get_connection("default").execute_script(
-                _MIGRATES_DDL.get(kind, _MIGRATES_DDL["sqlite"])
-            )
+            # 先判存在再建。MySQL 驱动 asyncmy 对 "CREATE TABLE IF NOT EXISTS" 命中已存在的表
+            # 会自己打一条 WARNING（Table 'migrates' already exists）—— 语义上完全无害，
+            # 但它以裸消息形式落在容器 stderr（未走项目 formatter），每次都出现在启动日志里，
+            # 运维看到第一反应是"迁移失败了"。判存在放锁内 + IF NOT EXISTS 兜底，
+            # 两个进程同时首次启动仍然安全。
+            if not await table_exists("migrates"):
+                await Tortoise.get_connection("default").execute_script(
+                    _MIGRATES_DDL.get(kind, _MIGRATES_DDL["sqlite"])
+                )
 
             if not await _bootstrap_empty_database():
                 await execute_migrations()
