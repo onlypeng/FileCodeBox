@@ -42,15 +42,102 @@ export interface FileListItem {
   prefix: string
   suffix: string
   size: number
-  text?: string
-  description?: string
-  expired_at: string
+  remark?: string | null
+  used_count?: number
+  expire_style?: string
+  expire_value?: number
+  expired_at: string | null
   expired_count: number | null
   created_at: string
+  is_multi_file?: boolean
+  file_count?: number
+  file_items?: Array<{ id: number; file_name: string; file_size: number }>
   is_collection?: boolean
   collection_code?: string
   collection_title?: string
   uploader_name?: string
+  // ===== 状态与健康度：一律由后端给出，前端不再本地判定过期 =====
+  /** 生命周期状态（互斥）：active / expired。给"状态"列用 */
+  status?: 'active' | 'expired'
+  is_expired?: boolean
+  is_text?: boolean
+  is_chunked?: boolean
+  has_file?: boolean
+  /** 生命周期状态（含永久/存储异常），见 FileHealthState */
+  health_state?: FileHealthState
+  /** 健康等级，决定颜色 */
+  health_severity?: FileHealthSeverity
+  /** 需要关注的具体原因（可多个） */
+  health_reasons?: FileHealthReason[]
+}
+
+/** 分享的生命周期状态：互斥，对应后端 `_derive_health` 的 state */
+export type FileHealthState = 'active' | 'expired' | 'permanent' | 'storage_incomplete'
+
+/** 健康等级：reasons 里的最高级别 */
+export type FileHealthSeverity = 'danger' | 'warning' | 'info' | 'success'
+
+/** 健康度原因：同一条分享可以同时命中多个 */
+export type FileHealthReason =
+  | 'expired'
+  | 'expires_soon'
+  | 'exhausting'
+  | 'never_retrieved'
+  | 'storage_metadata_incomplete'
+  | 'permanent'
+
+/** 健康度筛选值，必须与后端 `FileService.HEALTH_FILTERS` 一致 */
+export type FileHealthFilter =
+  | 'all'
+  | 'attention'
+  | 'danger'
+  | 'warning'
+  | 'expired'
+  | 'expiring_soon'
+  | 'exhausting'
+  | 'storage_issue'
+  | 'never_retrieved'
+  | 'healthy'
+  | 'permanent'
+
+/** GET /admin/file/summary 的响应（后台统计条） */
+export interface FileHealthSummary {
+  total: number
+  active_count: number
+  expired_count: number
+  text_count: number
+  file_count: number
+  health_attention_count: number
+  health_danger_count: number
+  health_warning_count: number
+  health_info_count: number
+  healthy_count: number
+  permanent_count: number
+  expiring_soon_count: number
+  exhausting_count: number
+  storage_issue_count: number
+  never_retrieved_count: number
+}
+
+/** 列表视图预设（保存一组筛选条件） */
+export interface FileViewPreset {
+  id: string
+  name: string
+  filters: {
+    keyword: string
+    status: string
+    health: string
+    sort_by: string
+    sort_order: 'asc' | 'desc'
+  }
+  created_at: string
+  updated_at: string
+}
+
+export interface FileViewPresetListResponse {
+  items: FileViewPreset[]
+  total: number
+  max: number
 }
 
 export interface FileListResponse {

@@ -20,6 +20,7 @@ import {
   DatabaseIcon,
   UploadCloudIcon,
   ShieldIcon,
+  ShieldCheckIcon,
   HouseIcon,
   FileIcon,
   InboxIcon,
@@ -860,6 +861,18 @@ const onThemeChange = async (event: Event) => {
                 :placeholder="t('manage.settings.fileTypeWhitelistPlaceholder')"
               />
             </div>
+            <div class="space-y-2 mt-4">
+              <SettingSwitch
+                :label="t('manage.settings.fileMagicCheck')"
+                :model-value="config.fileMagicCheck"
+                :enabled-text="t('common.enabled')"
+                :disabled-text="t('common.disabled')"
+                @toggle="toggleConfigFlag('fileMagicCheck')"
+              />
+              <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+                {{ t('manage.settings.fileMagicCheckHint') }}
+              </p>
+            </div>
           </div>
 
           <!-- 子分组：收件箱 -->
@@ -886,6 +899,56 @@ const onThemeChange = async (event: Event) => {
                 :label="t('manage.settings.collectionDefaultExpireDays')"
                 :suffix="t('common.day')"
               />
+            </div>
+          </div>
+
+          <!-- 子分组：接入与安全（MCP 鉴权 / 后台会话） -->
+          <div>
+            <h4 class="text-sm font-semibold mb-3 flex items-center gap-2" :class="[isDarkMode ? 'text-rose-300' : 'text-rose-700']">
+              <ShieldCheckIcon class="w-4 h-4" />
+              {{ t('manage.settings.group.accessSecurity') }}
+            </h4>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="space-y-2">
+                <SettingSwitch
+                  :label="t('manage.settings.mcpRequireToken')"
+                  :model-value="config.mcpRequireToken"
+                  :enabled-text="t('common.enabled')"
+                  :disabled-text="t('common.disabled')"
+                  @toggle="toggleConfigFlag('mcpRequireToken')"
+                />
+                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+                  {{ t('manage.settings.mcpRequireTokenHint') }}
+                </p>
+              </div>
+
+              <div class="space-y-2">
+                <SettingNumberInput
+                  v-model="config.adminSessionExpireDays"
+                  :label="t('manage.settings.adminSessionExpireDays')"
+                  :min="1"
+                  :max="365"
+                  :suffix="t('common.day')"
+                />
+                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+                  {{ t('manage.settings.adminSessionExpireDaysHint') }}
+                </p>
+              </div>
+
+              <!-- 部署自检：服务端渲染的只读页面，新窗口打开（SPA 内路由到不了） -->
+              <div class="space-y-2">
+                <a
+                  href="/setup"
+                  target="_blank"
+                  rel="noopener"
+                  class="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-500 hover:text-indigo-700"
+                >
+                  {{ t('manage.settings.deploymentCheck') }} ↗
+                </a>
+                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+                  {{ t('manage.settings.deploymentCheckHint') }}
+                </p>
+              </div>
             </div>
           </div>
 

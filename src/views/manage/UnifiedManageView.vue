@@ -32,8 +32,8 @@
     </div>
 
     <!-- 搜索栏（共用） -->
-    <div class="mb-4 flex gap-4">
-      <div class="relative flex-1">
+    <div class="mb-4 flex gap-3 flex-wrap items-center">
+      <div class="relative flex-1 min-w-[12rem]">
         <input
           type="text"
           :value="currentKeyword"
@@ -65,16 +65,83 @@
         :placeholder="t('admin.unifiedManage.filterStatus')"
         @update:model-value="statusFilterSel = $event as string[]"
       />
+      <!-- 健康度筛选（单选；与状态筛选是「与」关系，可叠加） -->
+      <ThemeDropdown
+        v-if="activeTab === 'files'"
+        data-test="health-filter"
+        :options="healthFilterOptions"
+        :model-value="healthFilterSel"
+        width="w-32"
+        :placeholder="t('admin.unifiedManage.filterHealth')"
+        @update:model-value="onHealthFilterChange($event as string)"
+      />
+      <!-- 视图预设：选中即套用该组筛选（含关键字/状态/健康度/排序） -->
+      <ThemeDropdown
+        v-if="activeTab === 'files'"
+        data-test="preset-filter"
+        :options="presetOptions"
+        :model-value="presetSelectedId"
+        width="w-36"
+        :placeholder="t('admin.unifiedManage.viewPreset')"
+        @update:model-value="applyPreset($event as string)"
+      />
+      <button
+        v-if="activeTab === 'files'"
+        @click="openPresetForm"
+        class="px-3 py-2.5 rounded-lg border transition-colors text-sm"
+        :class="[isDarkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-100']"
+        :title="t('admin.unifiedManage.savePresetHint')"
+      >
+        {{ t('admin.unifiedManage.savePreset') }}
+      </button>
+      <button
+        v-if="activeTab === 'files' && presetSelectedId"
+        @click="removePreset"
+        class="px-2 py-2.5 rounded-lg text-sm text-red-500 hover:text-red-700"
+        :title="t('admin.unifiedManage.deletePreset')"
+      >
+        <TrashIcon class="w-4 h-4" />
+      </button>
       <button @click="reloadCurrentTab" class="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white">
         {{ t('common.search') }}
       </button>
     </div>
 
-    <!-- 汇总统计条（当前 Tab 列表的统计概览） -->
+    <!-- 保存视图预设的内联表单（不用弹窗：只有名字一个字段，弹层反而是负担） -->
+    <div
+      v-if="activeTab === 'files' && presetFormOpen"
+      class="mb-3 flex items-center gap-2"
+    >
+      <input
+        v-model="presetNameDraft"
+        :placeholder="t('admin.unifiedManage.presetNamePlaceholder')"
+        maxlength="40"
+        class="px-3 py-1.5 rounded-md border text-sm w-56 focus:ring-2 focus:ring-indigo-500 outline-none"
+        :class="[isDarkMode ? 'bg-gray-700 border-gray-600 text-white' : 'bg-white border-gray-300 text-gray-900']"
+        @keyup.enter="confirmSavePreset"
+      />
+      <button @click="confirmSavePreset" class="text-sm text-indigo-500 hover:text-indigo-700">{{ t('common.confirm') }}</button>
+      <button @click="presetFormOpen = false" class="text-sm" :class="[mutedTextColor]">{{ t('common.cancel') }}</button>
+    </div>
+
+    <!-- 汇总统计条（全站口径来自 /admin/file/summary；"本页"才按当前页算） -->
     <div v-if="activeTab === 'files'" class="mb-3 flex items-center gap-4 flex-wrap text-sm" :class="[mutedTextColor]">
-      <span>{{ t('admin.unifiedManage.statsFiles') }}：<b :class="[primaryTextClass]">{{ fileList.length }}</b></span>
-      <span>{{ t('admin.unifiedManage.statsTotalSize') }}：<b :class="[primaryTextClass]">{{ formatFileSize(fileTotalSize) }}</b></span>
-      <span>{{ t('admin.unifiedManage.statsRetrievals') }}：<b :class="[primaryTextClass]">{{ fileTotalUsed }}</b></span>
+      <span>{{ t('admin.unifiedManage.statsTotalFiles') }}：<b :class="[primaryTextClass]">{{ fileSummary.total }}</b></span>
+      <span>{{ t('admin.unifiedManage.statusActive') }}：<b :class="[primaryTextClass]">{{ fileSummary.active_count }}</b></span>
+      <span>{{ t('admin.unifiedManage.statusExpired') }}：<b :class="[primaryTextClass]">{{ fileSummary.expired_count }}</b></span>
+      <button
+        @click="applyHealthFilter('attention')"
+        class="underline decoration-dotted underline-offset-2 hover:text-amber-500 transition-colors"
+        :title="t('admin.unifiedManage.healthAttentionHint')"
+      >{{ t('admin.unifiedManage.healthAttention') }}：<b :class="[primaryTextClass]">{{ fileSummary.health_attention_count }}</b></button>
+      <span v-if="fileSummary.expiring_soon_count > 0" :class="[isDarkMode ? 'text-amber-400' : 'text-amber-600']">
+        {{ t('admin.unifiedManage.healthExpiringSoon') }}：{{ fileSummary.expiring_soon_count }}
+      </span>
+      <span v-if="fileSummary.storage_issue_count > 0" :class="[isDarkMode ? 'text-red-400' : 'text-red-600']">
+        {{ t('admin.unifiedManage.healthStorageIssue') }}：{{ fileSummary.storage_issue_count }}
+      </span>
+      <span class="opacity-70">{{ t('admin.unifiedManage.statsTotalSize') }}（{{ t('admin.unifiedManage.thisPage') }}）：<b :class="[primaryTextClass]">{{ formatFileSize(fileTotalSize) }}</b></span>
+      <span class="opacity-70">{{ t('admin.unifiedManage.statsRetrievals') }}（{{ t('admin.unifiedManage.thisPage') }}）：<b :class="[primaryTextClass]">{{ fileTotalUsed }}</b></span>
     </div>
     <div v-else-if="activeTab === 'rooms'" class="mb-3 flex items-center gap-4 flex-wrap text-sm" :class="[mutedTextColor]">
       <span>{{ t('admin.unifiedManage.statsOnline') }}：<b :class="[primaryTextClass]">{{ roomTotalOnline }}</b></span>
@@ -84,6 +151,18 @@
 
     <!-- 文件列表 Tab -->
     <div v-if="activeTab === 'files'">
+      <!-- 本地文件入口：浏览 data/local 下运维预置的文件，直接生成分享码 -->
+      <div class="mb-2 flex justify-end">
+        <button
+          @click="openLocalFiles"
+          class="text-xs px-3 py-1.5 rounded-md border transition-colors flex items-center gap-1.5"
+          :class="[isDarkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-600 hover:bg-gray-100']"
+          :title="t('admin.unifiedManage.localFilesHint')"
+        >
+          <FolderIcon class="w-3.5 h-3.5" />
+          {{ t('admin.unifiedManage.localFiles') }}
+        </button>
+      </div>
       <!-- 批量操作栏 -->
       <div v-if="selectedFileIds.size > 0" class="mb-3 flex items-center gap-3 rounded-lg border px-4 py-2.5 flex-wrap"
         :class="[isDarkMode ? 'border-indigo-700 bg-indigo-900/20' : 'border-indigo-200 bg-indigo-50']">
@@ -122,6 +201,7 @@
               <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortFilesBy('file_count')">{{ t('admin.unifiedManage.filesCount') }}{{ sortArrow(fileSort, 'file_count') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortFilesBy('used_count')">{{ t('admin.unifiedManage.retrievalCount') }}{{ sortArrow(fileSort, 'used_count') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.status') }}</th>
+              <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.health') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortFilesBy('created_at')">{{ t('admin.unifiedManage.createdAt') }}{{ sortArrow(fileSort, 'created_at') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortFilesBy('expired_at')">{{ t('manage.fileManage.headers.expireInfo') }}{{ sortArrow(fileSort, 'expired_at') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.fileManage.headers.actions') }}</th>
@@ -129,7 +209,7 @@
           </thead>
           <tbody class="divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
             <tr v-if="visibleFileList.length === 0">
-              <td colspan="9" class="px-4 py-6 text-center text-sm" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">{{ t('common.noData') }}</td>
+              <td colspan="10" class="px-4 py-6 text-center text-sm" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">{{ t('common.noData') }}</td>
             </tr>
             <template v-for="file in visibleFileList" :key="file.id">
               <tr class="hover:bg-opacity-50 transition-colors" :class="[isDarkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-50']">
@@ -170,6 +250,14 @@
                       : (isDarkMode ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700')">
                     {{ isFileExpired(file) ? t('admin.unifiedManage.expired') : t('admin.unifiedManage.active') }}
                   </span>
+                </td>
+                <td class="px-4 py-3">
+                  <!-- 健康度：颜色由 severity 决定，文案取 state，悬停显示全部原因 -->
+                  <span
+                    class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap"
+                    :class="healthBadgeClass(file)"
+                    :title="healthReasonText(file)"
+                  >{{ healthLabel(file) }}</span>
                 </td>
                 <td class="px-4 py-3 text-xs" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ file.displayCreatedAt || '-' }}</td>
                 <td class="px-4 py-3">
@@ -1103,6 +1191,78 @@
         </div>
       </div>
     </div>
+    <!-- ===== 本地文件（data/local）管理弹窗 ===== -->
+    <div v-if="showLocalFiles" class="fixed inset-0 z-50">
+      <div class="fixed inset-0 bg-black/50 backdrop-blur-sm" @click="showLocalFiles = false"></div>
+      <div class="fixed inset-0 flex items-center justify-center p-4">
+        <div
+          class="w-full max-w-3xl rounded-xl shadow-2xl border overflow-hidden flex flex-col max-h-[80vh]"
+          :class="[isDarkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200']"
+        >
+          <div class="flex items-center justify-between px-5 py-3 border-b" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+            <div class="min-w-0">
+              <h3 class="text-base font-semibold" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
+                {{ t('admin.unifiedManage.localFiles') }}
+              </h3>
+              <p class="text-xs mt-0.5 truncate" :class="[mutedTextColor]">
+                data/local{{ localPath ? '/' + localPath : '' }}
+              </p>
+            </div>
+            <button @click="showLocalFiles = false" class="p-1 rounded" :class="[isDarkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-100']">
+              <XIcon class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="px-5 py-2 border-b flex items-center gap-3 flex-wrap text-xs" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+            <button v-if="localPath" @click="loadLocalFiles(localParent)" class="text-indigo-500 hover:text-indigo-700">
+              ← {{ t('admin.unifiedManage.localFilesParent') }}
+            </button>
+            <span :class="[mutedTextColor]">{{ t('admin.unifiedManage.localFilesHint') }}</span>
+            <span v-if="localTruncated" class="text-amber-500">{{ t('admin.unifiedManage.localFilesTruncated') }}</span>
+          </div>
+
+          <div class="overflow-auto flex-1 custom-scrollbar">
+            <table class="min-w-full text-sm">
+              <tbody class="divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
+                <tr v-if="localItems.length === 0">
+                  <td class="px-5 py-6 text-center text-sm" :class="[mutedTextColor]">
+                    {{ localLoading ? t('common.loading') : t('admin.unifiedManage.localFilesEmpty') }}
+                  </td>
+                </tr>
+                <tr v-for="item in localItems" :key="item.path" :class="[isDarkMode ? 'hover:bg-gray-700/50' : 'hover:bg-gray-50']">
+                  <td class="px-5 py-2.5">
+                    <button
+                      v-if="item.type === 'dir'"
+                      @click="loadLocalFiles(item.path)"
+                      class="flex items-center gap-2 text-indigo-500 hover:text-indigo-700"
+                    >
+                      <FolderIcon class="w-4 h-4" /> {{ item.name }}
+                    </button>
+                    <span v-else class="flex items-center gap-2" :class="[isDarkMode ? 'text-gray-200' : 'text-gray-800']">
+                      <FileIcon class="w-4 h-4" /> <span class="truncate max-w-[22rem]">{{ item.name }}</span>
+                    </span>
+                  </td>
+                  <td class="px-3 py-2.5 text-xs whitespace-nowrap" :class="[mutedTextColor]">
+                    {{ item.type === 'dir' ? '-' : formatFileSize(item.size || 0) }}
+                  </td>
+                  <td class="px-3 py-2.5 text-xs whitespace-nowrap" :class="[mutedTextColor]">{{ item.ctime || '-' }}</td>
+                  <td class="px-5 py-2.5 text-right whitespace-nowrap">
+                    <template v-if="item.type === 'file'">
+                      <button @click="shareLocalFile(item)" class="text-xs text-indigo-500 hover:text-indigo-700 mr-3">
+                        {{ t('admin.unifiedManage.localFilesShare') }}
+                      </button>
+                      <button @click="removeLocalFile(item)" class="text-xs text-red-500 hover:text-red-700">
+                        {{ t('common.delete') }}
+                      </button>
+                    </template>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1126,6 +1286,7 @@ import {
   EyeIcon,
   FileIcon,
   FileTextIcon,
+  FolderIcon,
   HouseIcon,
   InboxIcon,
   LinkIcon,
@@ -1275,12 +1436,251 @@ const auditActionOptions = computed(() => [
   { value: 'revoke', label: t('admin.unifiedManage.auditActionRevoke') },
   { value: 'expire_update', label: t('admin.unifiedManage.auditActionExpireUpdate') },
   { value: 'admin_update', label: t('admin.unifiedManage.auditActionAdminUpdate') },
+  { value: 'file_view_preset_create', label: t('admin.unifiedManage.auditActionPresetCreate') },
+  { value: 'file_view_preset_update', label: t('admin.unifiedManage.auditActionPresetUpdate') },
+  { value: 'file_view_preset_delete', label: t('admin.unifiedManage.auditActionPresetDelete') },
 ])
 
+/**
+ * 是否过期：**优先用后端给的判定**（`is_expired` / `status`）。
+ *
+ * 前端本地算一份是为了兼容旧版后端（未升级 / 响应被缓存），但正常情况下
+ * 必须以后端为准：筛选在 SQL 层做、显示在浏览器做，两边口径一旦有毫秒级
+ * 时区偏差，就会出现「筛出来是有效、行里显示已过期」这种自相矛盾的列表。
+ */
 const isFileExpired = (f: any) => {
+  if (!f) return false
+  if (typeof f.is_expired === 'boolean') return f.is_expired
+  if (f.status === 'expired') return true
+  if (f.status === 'active') return false
   if (f.expired_at && Number(f.expired_count) < 0) return new Date(f.expired_at).getTime() < Date.now()
   if (Number(f.expired_count) >= 0) return Number(f.expired_count) <= 0
   return false
+}
+
+// ============ 健康度：显示与筛选 ============
+/** 健康度筛选（单选；空 = 全部）。与状态筛选是「与」关系 */
+const healthFilterSel = ref<string>('')
+const healthFilterOptions = computed(() => [
+  { value: '', label: t('admin.unifiedManage.healthAll') },
+  { value: 'attention', label: t('admin.unifiedManage.healthAttention') },
+  { value: 'danger', label: t('admin.unifiedManage.healthDanger') },
+  { value: 'warning', label: t('admin.unifiedManage.healthWarning') },
+  { value: 'expired', label: t('admin.unifiedManage.statusExpired') },
+  { value: 'expiring_soon', label: t('admin.unifiedManage.healthExpiringSoon') },
+  { value: 'exhausting', label: t('admin.unifiedManage.healthExhausting') },
+  { value: 'storage_issue', label: t('admin.unifiedManage.healthStorageIssue') },
+  { value: 'never_retrieved', label: t('admin.unifiedManage.healthNeverRetrieved') },
+  { value: 'healthy', label: t('admin.unifiedManage.healthHealthy') },
+  { value: 'permanent', label: t('admin.unifiedManage.healthPermanent') },
+])
+
+/** 全站健康度汇总（默认全 0，等接口回来再填） */
+const fileSummary = ref({
+  total: 0, active_count: 0, expired_count: 0, text_count: 0, file_count: 0,
+  health_attention_count: 0, health_danger_count: 0, health_warning_count: 0,
+  health_info_count: 0, healthy_count: 0, permanent_count: 0,
+  expiring_soon_count: 0, exhausting_count: 0, storage_issue_count: 0, never_retrieved_count: 0,
+})
+
+const loadFileSummary = async () => {
+  try {
+    const res = await adminApi.getAdminFileSummary()
+    if (res.detail) fileSummary.value = { ...fileSummary.value, ...res.detail }
+  } catch {
+    // 汇总失败不该挡住列表：统计条退回上一份数据即可（首次则为全 0）
+  }
+}
+
+const onHealthFilterChange = (value: string) => {
+  healthFilterSel.value = value
+  fileParams.value.page = 1
+  presetSelectedId.value = ''
+  void loadFiles()
+}
+
+/** 统计条上的「需关注」是一个快捷入口，等价于选中 attention 筛选 */
+const applyHealthFilter = (value: string) => {
+  onHealthFilterChange(value)
+}
+
+/** 健康度徽章文案：state 优先（过期/永久/存储异常），否则按 severity 说"需关注" */
+const healthLabel = (f: any) => {
+  const state = f?.health_state
+  if (state === 'expired') return t('admin.unifiedManage.healthExpired')
+  if (state === 'permanent') return t('admin.unifiedManage.healthPermanent')
+  if (state === 'storage_incomplete') return t('admin.unifiedManage.healthStorageIncomplete')
+  const severity = f?.health_severity
+  if (severity === 'danger') return t('admin.unifiedManage.healthDanger')
+  if (severity === 'warning') return t('admin.unifiedManage.healthWarning')
+  if (severity === 'info') return t('admin.unifiedManage.healthNeverRetrieved')
+  return t('admin.unifiedManage.healthHealthy')
+}
+
+/** 徽章配色：danger 红 / warning 琥珀 / info 蓝 / success 绿 */
+const healthBadgeClass = (f: any) => {
+  const severity = f?.health_severity
+  if (severity === 'danger') {
+    return isDarkMode.value ? 'bg-red-900/30 text-red-400' : 'bg-red-100 text-red-700'
+  }
+  if (severity === 'warning') {
+    return isDarkMode.value ? 'bg-amber-900/30 text-amber-400' : 'bg-amber-100 text-amber-700'
+  }
+  if (severity === 'info') {
+    return isDarkMode.value ? 'bg-sky-900/30 text-sky-400' : 'bg-sky-100 text-sky-700'
+  }
+  return isDarkMode.value ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700'
+}
+
+/** 悬停提示：把后端 reasons 翻成人话，多个原因用「、」连接 */
+const healthReasonText = (f: any) => {
+  const map: Record<string, string> = {
+    expired: t('admin.unifiedManage.healthExpired'),
+    expires_soon: t('admin.unifiedManage.healthExpiringSoon'),
+    exhausting: t('admin.unifiedManage.healthExhausting'),
+    never_retrieved: t('admin.unifiedManage.healthNeverRetrieved'),
+    storage_metadata_incomplete: t('admin.unifiedManage.healthStorageIncomplete'),
+    permanent: t('admin.unifiedManage.healthPermanent'),
+  }
+  const reasons: string[] = Array.isArray(f?.health_reasons) ? f.health_reasons : []
+  const text = reasons.map((r) => map[r] || r).join('、')
+  return text || t('admin.unifiedManage.healthHealthyHint')
+}
+
+// ============ 列表视图预设 ============
+const viewPresets = ref<Array<{ id: string; name: string }>>([])
+const presetSelectedId = ref('')
+const presetFormOpen = ref(false)
+const presetNameDraft = ref('')
+
+const presetOptions = computed(() => [
+  { value: '', label: t('admin.unifiedManage.viewPresetNone') },
+  ...viewPresets.value.map((p) => ({ value: p.id, label: p.name })),
+])
+
+const loadPresets = async () => {
+  try {
+    const res = await adminApi.getFileViewPresets()
+    viewPresets.value = (res.detail?.items || []).map((p: any) => ({ id: p.id, name: p.name, filters: p.filters }))
+  } catch {
+    // 预设读取失败不影响列表使用
+  }
+}
+
+const openPresetForm = () => {
+  presetFormOpen.value = true
+  presetNameDraft.value = ''
+}
+
+/** 当前筛选快照 —— 预设只存筛选项，不存页码（存页码会套用到一个空页上） */
+const currentFilterSnapshot = () => ({
+  keyword: currentKeyword.value,
+  status: statusQueryParam.value,
+  health: healthFilterSel.value,
+  sort_by: fileSort.value?.key || 'created_at',
+  sort_order: fileSort.value?.dir === 1 ? 'asc' : 'desc',
+})
+
+const confirmSavePreset = async () => {
+  const name = presetNameDraft.value.trim()
+  if (!name) return
+  try {
+    const res = await adminApi.saveFileViewPreset({ name, filters: currentFilterSnapshot() })
+    presetFormOpen.value = false
+    presetSelectedId.value = res.detail?.id || ''
+    await loadPresets()
+  } catch {
+    alertStore.showAlert(t('admin.unifiedManage.presetSaveFailed'), 'error')
+  }
+}
+
+const applyPreset = (id: string) => {
+  presetSelectedId.value = id
+  if (!id) return
+  const preset = viewPresets.value.find((p) => p.id === id) as any
+  if (!preset?.filters) return
+  const f = preset.filters
+  currentKeyword.value = f.keyword || ''
+  statusFilterSel.value = f.status ? String(f.status).split(',').filter(Boolean) : []
+  healthFilterSel.value = f.health || ''
+  fileSort.value = f.sort_by ? { key: f.sort_by, dir: f.sort_order === 'asc' ? 1 : -1 } : null
+  fileParams.value.page = 1
+  fileParams.value.keyword = currentKeyword.value
+  void loadFiles()
+}
+
+const removePreset = async () => {
+  if (!presetSelectedId.value) return
+  try {
+    await adminApi.deleteFileViewPreset(presetSelectedId.value)
+    presetSelectedId.value = ''
+    await loadPresets()
+  } catch {
+    alertStore.showAlert(t('admin.unifiedManage.presetDeleteFailed'), 'error')
+  }
+}
+
+// ============ 本地文件（data/local）============
+const showLocalFiles = ref(false)
+const localPath = ref('')
+const localParent = ref('')
+const localItems = ref<Array<{ name: string; path: string; type: 'dir' | 'file'; size: number | null; ctime: string | null }>>([])
+const localTruncated = ref(false)
+const localLoading = ref(false)
+
+const loadLocalFiles = async (path = '') => {
+  localLoading.value = true
+  try {
+    const res = await adminApi.listLocalFiles(path)
+    if (res.detail) {
+      localPath.value = res.detail.path || ''
+      localParent.value = res.detail.parent || ''
+      localItems.value = res.detail.items || []
+      localTruncated.value = Boolean(res.detail.truncated)
+    }
+  } catch {
+    alertStore.showAlert(t('admin.unifiedManage.localFilesLoadFailed'), 'error')
+  } finally {
+    localLoading.value = false
+  }
+}
+
+const openLocalFiles = () => {
+  showLocalFiles.value = true
+  void loadLocalFiles(localPath.value)
+}
+
+/**
+ * 生成分享：默认「1 天后过期」。
+ *
+ * 刻意不在这里做过期选择器：这是一次性运维动作，点多两次反而增加误操作；
+ * 需要别的有效期可在生成后到文件列表里改（那里有完整的过期编辑）。
+ */
+const shareLocalFile = async (item: { path: string; name: string }) => {
+  try {
+    const res = await adminApi.shareLocalFile({
+      filename: item.path,
+      expire_style: 'day',
+      expire_value: 1,
+      remark: '',
+    })
+    const code = res.detail?.code || ''
+    alertStore.showAlert(t('admin.unifiedManage.localFilesShareSuccess', { code }), 'success')
+    await loadFiles()
+    void loadFileSummary()
+  } catch {
+    alertStore.showAlert(t('admin.unifiedManage.localFilesShareFailed'), 'error')
+  }
+}
+
+const removeLocalFile = async (item: { path: string; name: string }) => {
+  if (!await confirmStore.confirm({ message: t('admin.unifiedManage.localFilesDeleteConfirm', { name: item.name }) })) return
+  try {
+    await adminApi.deleteLocalFile(item.path)
+    await loadLocalFiles(localPath.value)
+  } catch {
+    alertStore.showAlert(t('admin.unifiedManage.localFilesDeleteFailed'), 'error')
+  }
 }
 
 const allFilesSelected = computed(
@@ -1306,7 +1706,11 @@ const toggleSelectAllFiles = () => {
 
 const loadFiles = async () => {
   try {
-    const res = await adminApi.getAdminFileList({ ...fileParams.value, status: statusQueryParam.value })
+    const res = await adminApi.getAdminFileList({
+      ...fileParams.value,
+      status: statusQueryParam.value,
+      health: healthFilterSel.value,
+    })
     if (res.detail) {
       // 删空最后一页后回退页码，否则会停在空白页（total 已减但 page 没变）
       const total = Number(res.detail.total || 0)
@@ -1337,6 +1741,7 @@ const deleteFile = async (id: number) => {
     await adminApi.deleteAdminFile(id)
     selectedFileIds.value.delete(id)
     await loadFiles()
+    void loadFileSummary()
   } catch {
     alertStore.showAlert(t('manage.fileManage.deleteFailed'), 'error')
   }
@@ -1350,6 +1755,7 @@ const batchDeleteFiles = async () => {
     await Promise.all(ids.map((id) => adminApi.deleteAdminFile(id)))
     selectedFileIds.value = new Set()
     await loadFiles()
+    void loadFileSummary()
   } catch {
     alertStore.showAlert(t('manage.fileManage.deleteFailed'), 'error')
   }
@@ -1801,6 +2207,9 @@ const auditActionLabel = (action: string) => {
     revoke: 'admin.unifiedManage.auditActionRevoke',
     expire_update: 'admin.unifiedManage.auditActionExpireUpdate',
     admin_update: 'admin.unifiedManage.auditActionAdminUpdate',
+    file_view_preset_create: 'admin.unifiedManage.auditActionPresetCreate',
+    file_view_preset_update: 'admin.unifiedManage.auditActionPresetUpdate',
+    file_view_preset_delete: 'admin.unifiedManage.auditActionPresetDelete',
   }
   const key = map[action]
   return key ? t(key) : action
@@ -1900,6 +2309,8 @@ const formatExpireAt = (expiredAt?: string | null, style?: string, count?: numbe
 // ============ 通用 ============
 const reloadAll = () => {
   void loadFiles()
+  // 增删改后汇总必须重算，否则统计条会停在旧数字上（列表已经变了、条还没变）
+  void loadFileSummary()
   void loadCollections()
   void loadRooms()
 }
@@ -1912,6 +2323,8 @@ const clearSearch = () => {
 
 onMounted(() => {
   loadFiles()
+  loadFileSummary()
+  loadPresets()
   loadCollections()
   loadRooms()
 })

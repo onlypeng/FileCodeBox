@@ -116,6 +116,12 @@ export interface ConfigState {
   mediaDefaultQuality: string
   /** 上传文件类型白名单（逗号分隔扩展名，如 "jpg,png,pdf"；空 = 不限制） */
   fileTypeWhitelist: string
+  /** 上传文件头（magic bytes）与扩展名一致性校验开关（1=校验/0=关闭） */
+  fileMagicCheck: number
+  /** MCP（/mcp）是否强制要求管理员 Token（1=必须/0=跟随游客上传策略） */
+  mcpRequireToken: number
+  /** 后台登录 Token 有效期（天，1~365；只影响新签发的 Token） */
+  adminSessionExpireDays: number
   /** 共享域名：生成对外分享链接时使用的站点地址（留空 = 使用当前访问地址） */
   shareDomain: string
   /** WebSocket 独立接入地址（留空 = 同源）；CDN 不转发 Upgrade 时指向直连源站 */

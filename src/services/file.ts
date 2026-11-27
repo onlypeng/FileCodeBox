@@ -26,6 +26,9 @@ import type {
   ChunkUploadResponse,
   FileListResponse,
   FileUploadResponse,
+  FileHealthSummary,
+  FileViewPreset,
+  FileViewPresetListResponse,
   ShareSelectResponse,
   UploadProgress
 } from '@/types'
@@ -197,8 +200,44 @@ export class FileService {
     size: number
     keyword?: string
     status?: string
+    /** 健康度筛选（见 FileHealthFilter）；空/非法值由后端视为"全部" */
+    health?: string
   }): Promise<ApiResponse<FileListResponse>> {
     return api.get('/admin/file/list', { params })
+  }
+
+  /**
+   * 文件健康度汇总（后台统计条）。
+   *
+   * 与列表分开的原因：汇总要遍历全表，放进列表会让每次翻页都重算一遍，
+   * 而汇总值在翻页时并不会变。只在进入页面、切换筛选、增删改后各调一次。
+   */
+  static async getAdminFileSummary(): Promise<ApiResponse<FileHealthSummary>> {
+    return api.get('/admin/file/summary')
+  }
+
+  /** 列表视图预设：列出全部 */
+  static async getFileViewPresets(): Promise<ApiResponse<FileViewPresetListResponse>> {
+    return api.get('/admin/file/view-presets')
+  }
+
+  /**
+   * 保存视图预设（`id` 为空 = 新建）。
+   *
+   * 用 PATCH 而非 POST：语义是"把当前筛选保存成这个名字"，重复保存同一组
+   * 条件不会产生多条记录（后端按 id 或按同名合并）。
+   */
+  static async saveFileViewPreset(payload: {
+    id?: string
+    name: string
+    filters: Record<string, string>
+  }): Promise<ApiResponse<FileViewPreset>> {
+    return api.patch('/admin/file/view-presets', payload)
+  }
+
+  /** 删除视图预设（id 走请求体，与后台其它删除接口一致） */
+  static async deleteFileViewPreset(id: string): Promise<ApiResponse> {
+    return api.delete('/admin/file/view-presets', { data: { id } })
   }
 
   /** 单文件详情（含完整文本内容） */

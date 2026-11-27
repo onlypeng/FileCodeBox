@@ -179,6 +179,10 @@ export const DEFAULT_CONFIG_STATE: ConfigState = {
   mediaDefaultQuality: 'auto',
   directTurnServers: [],
   fileTypeWhitelist: '',
+  // 与后端 DEFAULT_CONFIG 一致：默认开启文件头校验（只校验已知类型，未知放行）
+  fileMagicCheck: 1,
+  mcpRequireToken: 0,
+  adminSessionExpireDays: 30,
   shareDomain: '',
   wsBaseUrl: '',
   roomCacheEnabled: 1,
