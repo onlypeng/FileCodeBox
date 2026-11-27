@@ -544,6 +544,47 @@ async def file_detail(file_id: int):
     )
 
 
+@admin_api.get("/file/{file_id}/download")
+async def admin_download_file(file_id: int, inline: int = 0):
+    """后台直接取回分享的原文件本体（排查「用户说下不了 / 下下来不对」时用）。
+
+    权限：管理员。副作用：只读——**不消耗取件次数、不写审计、不动任何计数**。
+
+    为什么要单独开一个口：正常下载路径要取件码 + 下载令牌，还会扣一次取件次数。
+    排查故障时不该消耗用户的额度，也不该只拿到一个会过期的链接。
+
+    `inline=1` 时把 Content-Disposition 改成 inline 并按扩展名猜 media_type，
+    浏览器可直接预览图片/文本/PDF，不用先落盘再打开。
+
+    **多文件分享直接拒绝**：这类分享 `FileCodes.uuid_file_name` 恒为空，物理实体在
+    `FileItem` 里，服务端没有「一个文件」可回；请到分享详情里按条目导出。
+    """
+    from urllib.parse import quote
+    import mimetypes
+
+    from core.storage import storages
+
+    try:
+        file_code = await FileCodes.get(id=file_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    if file_code.is_multi_file:
+        raise HTTPException(status_code=400, detail="多文件分享请到分享详情中逐条下载")
+
+    response = await storages[settings.file_storage]().get_file_response(file_code)
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        filename = f"{file_code.prefix}{file_code.suffix}" or f"file-{file_id}"
+        if inline:
+            headers["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(filename, safe='')}"
+            guessed, _ = mimetypes.guess_type(filename)
+            if guessed:
+                # 必须直接改 header：FileResponse 在 __init__ 里就把 media_type 写进了
+                # content-type 头，之后再赋 response.media_type 不会生效。
+                headers["Content-Type"] = guessed
+    return response
+
+
 @admin_api.get("/config/get")
 async def get_config(
     config_service: ConfigService = Depends(get_config_service),

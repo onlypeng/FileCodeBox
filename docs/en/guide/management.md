@@ -119,15 +119,29 @@ Delete operations are irreversible! Files will be permanently deleted from the s
 2. Then deletes the file record from the database
 3. After deletion, the corresponding extraction code becomes invalid
 
-### Download Files
+### Retrieve the Original File (for troubleshooting)
 
-Administrators can directly download any file:
+The admin API exposes a **read-only** download endpoint, used to inspect the actual file
+behind a "the user says it won't download" report:
 
-1. Find the target file in the file list
-2. Click the download button
-3. File will be downloaded via browser
+```http
+GET /admin/file/{id}/download
+GET /admin/file/{id}/download?inline=1
+Authorization: Bearer <admin token>
+```
 
-For text shares, the system returns text content directly instead of downloading a file.
+- Does **not** consume the pick-up count or the remaining download count — troubleshooting
+  should not spend a user's quota.
+- With `inline=1` the browser previews instead of downloading (`Content-Disposition: inline`,
+  `Content-Type` guessed from the extension), so images/text/PDF open without saving first.
+- Multi-file shares return `400`: their physical files live in `FileItem` per entry, so there is
+  no single file to return. Export them from the share detail instead.
+- Expired or deleted files return `404`.
+
+::: tip This is an endpoint, not a button
+The admin UI does not wire a button to it yet. Call it with `curl` or a debug tool
+(log in to the admin panel in the browser first, then read the token from `localStorage`).
+:::
 
 ### Modify File Information
 

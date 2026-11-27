@@ -28,7 +28,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.responses import Response
-from tortoise import Tortoise
+from tortoise import Tortoise, connections
 from tortoise.contrib.fastapi import register_tortoise
 
 from apps.admin.views import admin_api
@@ -44,6 +44,7 @@ from core.database import db_startup_lock, get_db_config, init_db
 from core.logger import logger
 from core.response import APIResponse
 from core.settings import settings, BASE_DIR, DEFAULT_CONFIG
+from core.version import APP_VERSION
 from core.tasks import (
     delete_expire_files,
     clean_incomplete_uploads,
@@ -493,73 +494,157 @@ async def robots():
     return HTMLResponse(content=settings.robotsText, media_type="text/plain")
 
 
-@app.post("/")
-async def get_config():
+@app.get("/health")
+async def health_check():
+    """健康检查：供 Docker HEALTHCHECK / K8s 探针使用。
+
+    **为什么要有真 HTTP 状态码**：编排系统只看状态码。数据库读不到时必须回 503，
+    否则「能连 HTTP 但读不了数据」的容器会被判定健康、永远不被重启。
+
+    **为什么只跑一条 SELECT 1**：探针是高频调用的，深度检查（扫磁盘、逐个存储后端
+    连通性）会把一次慢 IO 放大成「容器被反复重启」。存储后端的巡检归后台任务。
+
+    **刻意不做**：不在健康检查里写审计——探针每几秒一次，会把审计表写成日志墙。
+    """
+    db_ok = True
+    try:
+        await connections.get("default").execute_query("SELECT 1")
+    except Exception:
+        db_ok = False
+    detail = {
+        "status": "ok" if db_ok else "degraded",
+        "version": APP_VERSION,
+        "storage": getattr(settings, "file_storage", "local"),
+        "theme": getattr(settings, "themesSelect", ""),
+        "database": db_ok,
+    }
+    return JSONResponse(
+        status_code=200 if db_ok else 503,
+        content={"code": 200 if db_ok else 503, "message": "ok" if db_ok else "数据库不可用", "detail": detail},
+    )
+
+
+@app.get("/api/v1/config")
+async def api_v1_config():
+    """机器可读的公共配置（`POST /` 的 v1 包装）。
+
+    **为什么不直接复用 `POST /`**：`POST /` 是浏览器首屏一直在用的旧契约，字段名是
+    前端口径（驼峰混用下划线）、也没有版本与能力描述。这里给它套一层带
+    `meta` 的稳定外壳，供脚本 / 第三方客户端 / MCP 客户端判断能力边界，
+    无需猜字段。两个入口共用 `_public_config_payload()`，不会漂移。
+
+    **刻意不做**：不在这里下发展示层配置（主题、背景图、通知文案）之外的任何密钥类
+    配置；`meta` 里只放「能力有没有」和「上限是多少」。
+    """
     return APIResponse(
         detail={
-            "name": settings.name,
-            "description": settings.description,
-            "explain": settings.page_explain,
-            # 与前端字段名保持一致，避免首页页面说明缺失
-            "page_explain": settings.page_explain,
-            "uploadSize": settings.uploadSize,
-            "expireStyle": settings.expireStyle,
-            "enableChunk": settings.enableChunk,
-            # 分片大小必须与服务端 _enforce_chunk_config 的上界口径一致：只下发
-            # enableChunk 而不下发它，前端会一直按本地默认 5MB 分片；管理员把
-            # 上限调小后，页面仍发送 5MB 分片，请求被服务端 400 拒绝且提示含糊。
-            "uploadChunkSize": int(getattr(settings, "uploadChunkSize", 5) or 5),
-            "openUpload": settings.openUpload,
-            "notify_title": settings.notify_title,
-            "notify_content": settings.notify_content,
-            "show_admin_address": settings.showAdminAddr,
-            "expiredRetentionStyle": getattr(settings, "expiredRetentionStyle", "day"),
-            "expiredRetentionValue": getattr(settings, "expiredRetentionValue", 1),
-            # 数量上限统一口径：前端与后端都以 maxSendFiles 为准。过去
-            # maxMultiFileCount 单独下发，管理员改了其中一个就会出现
-            # 「前端挡住 / 后端放行」的错位，这里直接回传同一个值。
-            "maxMultiFileCount": getattr(settings, "maxSendFiles", 20),
-            "maxCollectionFiles": getattr(settings, "maxCollectionFiles", 100),
-            "maxSendFiles": getattr(settings, "maxSendFiles", 20),
-            # 收件箱创建页默认值：后台可配，普通访客页面必须也能拿到
-            "collectionDefaultMaxFiles": int(getattr(settings, "collectionDefaultMaxFiles", 20) or 20),
-            "collectionDefaultExpireDays": int(getattr(settings, "collectionDefaultExpireDays", 7) or 7),
-            "maxTextLength": getattr(settings, "maxTextLength", 200000),
-            "directRelayEnabled": getattr(settings, "directRelayEnabled", 1),
-            "directRelaySpeedLimit": getattr(settings, "directRelaySpeedLimit", 0),
-            # 房间中继分片/单文件上限由浏览器 JS 消费，但必须随公共配置下发，
-            # 否则后台改了只有 config/get 显示已保存、页面仍用本地默认值
-            "directRelayChunkSize": int(getattr(settings, "directRelayChunkSize", 64) or 64),
-            "directMaxRelaySize": int(getattr(settings, "directMaxRelaySize", 0) or 0),
-            "mediaDefaultQuality": getattr(settings, "mediaDefaultQuality", "auto"),
-            "defaultMaxMembers": getattr(settings, "defaultMaxMembers", 10),
-            # 公共接口不暴露 TURN 凭据（username/credential），仅公开 urls；
-            # 完整凭据仅在加入实时房间后由 WebSocket 信令（turn_servers）下发
-            "directTurnServers": [
-                {"urls": s.get("urls")}
-                for s in getattr(settings, "directTurnServers", [])
-                if isinstance(s, dict) and s.get("urls")
-            ],
-            # 口令/码位数（4~12），供前端取件/投递输入与自动提交使用
-            "codeLength": getattr(settings, "codeLength", 6),
-            # 前端 SPA 站点默认主题（light / dark / enterprise），供前端实时同步
-            "spaTheme": getattr(settings, "spaTheme", "light"),
-            # 共享域名：对外分享链接使用的站点地址（留空 = 前端回退到当前访问地址）
-            "shareDomain": getattr(settings, "shareDomain", ""),
-            # WebSocket 独立接入地址（留空 = 同源）。CDN/ESA 不转发 Upgrade 时指向直连源站域名
-            "wsBaseUrl": getattr(settings, "wsBaseUrl", ""),
-            # 首页背景图与遮罩层不透明度：对齐上游 2.9.0「background 进公共配置」。
-            # 过去这两个值只在服务端主题模板里替换 {{background}}/{{opacity}}，
-            # 而 dist 产物并没有这些占位符——Vue 前端因此永远拿不到，后台配了也白配。
-            "background": getattr(settings, "background", ""),
-            "opacity": float(getattr(settings, "opacity", 0.9) or 0.9),
-            # 房间文件服务器缓存：前端据此判断能否缓存、以及超限文件降级为纯 P2P
-            "roomCacheEnabled": int(getattr(settings, "roomCacheEnabled", 1) or 0),
-            "roomCacheMaxSize": int(getattr(settings, "roomCacheMaxSize", 0) or 0),
-            # 兜底值与 core/settings.py DEFAULT_CONFIG 保持一致（72 小时 = 3 天）
-            "roomCacheDefaultHours": int(getattr(settings, "roomCacheDefaultHours", 72) or 0),
+            "config": _public_config_payload(),
+            "meta": {
+                "version": APP_VERSION,
+                "api": {
+                    "legacy_config": "/",
+                    "public_config": "/api/v1/config",
+                    "health": "/health",
+                    "mcp": "/mcp",
+                },
+                "features": {
+                    "chunk_upload": bool(getattr(settings, "enableChunk", 0)),
+                    "guest_upload": bool(getattr(settings, "openUpload", 0)),
+                    "admin_address_visible": bool(getattr(settings, "showAdminAddr", 0)),
+                    "expiration_modes": getattr(settings, "expireStyle", []),
+                    "collection": True,
+                    "room": True,
+                    "media_share": True,
+                    "mcp": True,
+                },
+                "limits": {
+                    "upload_size": getattr(settings, "uploadSize", 0),
+                    "upload_chunk_size": int(getattr(settings, "uploadChunkSize", 5) or 5),
+                    "max_send_files": getattr(settings, "maxSendFiles", 20),
+                    "max_text_length": getattr(settings, "maxTextLength", 200000),
+                    "code_length": getattr(settings, "codeLength", 6),
+                },
+            },
         }
     )
+
+
+def _public_config_payload() -> dict:
+    """公共配置的唯一组装点：`POST /` 与 `GET /api/v1/config` 共用。
+
+    为什么要抽出来：这四十多个字段每个都有「前端字段名 / 后台配置名 / 默认值」
+    三重口径，两个入口各写一份必然漂移。单一构造点保证两处永远同形，
+    新增字段只改这里一处。
+    """
+    return {
+        "name": settings.name,
+        "description": settings.description,
+        "explain": settings.page_explain,
+        # 与前端字段名保持一致，避免首页页面说明缺失
+        "page_explain": settings.page_explain,
+        "uploadSize": settings.uploadSize,
+        "expireStyle": settings.expireStyle,
+        "enableChunk": settings.enableChunk,
+        # 分片大小必须与服务端 _enforce_chunk_config 的上界口径一致：只下发
+        # enableChunk 而不下发它，前端会一直按本地默认 5MB 分片；管理员把
+        # 上限调小后，页面仍发送 5MB 分片，请求被服务端 400 拒绝且提示含糊。
+        "uploadChunkSize": int(getattr(settings, "uploadChunkSize", 5) or 5),
+        "openUpload": settings.openUpload,
+        "notify_title": settings.notify_title,
+        "notify_content": settings.notify_content,
+        "show_admin_address": settings.showAdminAddr,
+        "expiredRetentionStyle": getattr(settings, "expiredRetentionStyle", "day"),
+        "expiredRetentionValue": getattr(settings, "expiredRetentionValue", 1),
+        # 数量上限统一口径：前端与后端都以 maxSendFiles 为准。过去
+        # maxMultiFileCount 单独下发，管理员改了其中一个就会出现
+        # 「前端挡住 / 后端放行」的错位，这里直接回传同一个值。
+        "maxMultiFileCount": getattr(settings, "maxSendFiles", 20),
+        "maxCollectionFiles": getattr(settings, "maxCollectionFiles", 100),
+        "maxSendFiles": getattr(settings, "maxSendFiles", 20),
+        # 收件箱创建页默认值：后台可配，普通访客页面必须也能拿到
+        "collectionDefaultMaxFiles": int(getattr(settings, "collectionDefaultMaxFiles", 20) or 20),
+        "collectionDefaultExpireDays": int(getattr(settings, "collectionDefaultExpireDays", 7) or 7),
+        "maxTextLength": getattr(settings, "maxTextLength", 200000),
+        "directRelayEnabled": getattr(settings, "directRelayEnabled", 1),
+        "directRelaySpeedLimit": getattr(settings, "directRelaySpeedLimit", 0),
+        # 房间中继分片/单文件上限由浏览器 JS 消费，但必须随公共配置下发，
+        # 否则后台改了只有 config/get 显示已保存、页面仍用本地默认值
+        "directRelayChunkSize": int(getattr(settings, "directRelayChunkSize", 64) or 64),
+        "directMaxRelaySize": int(getattr(settings, "directMaxRelaySize", 0) or 0),
+        "mediaDefaultQuality": getattr(settings, "mediaDefaultQuality", "auto"),
+        "defaultMaxMembers": getattr(settings, "defaultMaxMembers", 10),
+        # 公共接口不暴露 TURN 凭据（username/credential），仅公开 urls；
+        # 完整凭据仅在加入实时房间后由 WebSocket 信令（turn_servers）下发
+        "directTurnServers": [
+            {"urls": s.get("urls")}
+            for s in getattr(settings, "directTurnServers", [])
+            if isinstance(s, dict) and s.get("urls")
+        ],
+        # 口令/码位数（4~12），供前端取件/投递输入与自动提交使用
+        "codeLength": getattr(settings, "codeLength", 6),
+        # 前端 SPA 站点默认主题（light / dark / enterprise），供前端实时同步
+        "spaTheme": getattr(settings, "spaTheme", "light"),
+        # 共享域名：对外分享链接使用的站点地址（留空 = 前端回退到当前访问地址）
+        "shareDomain": getattr(settings, "shareDomain", ""),
+        # WebSocket 独立接入地址（留空 = 同源）。CDN/ESA 不转发 Upgrade 时指向直连源站域名
+        "wsBaseUrl": getattr(settings, "wsBaseUrl", ""),
+        # 首页背景图与遮罩层不透明度：对齐上游 2.9.0「background 进公共配置」。
+        # 过去这两个值只在服务端主题模板里替换 {{background}}/{{opacity}}，
+        # 而 dist 产物并没有这些占位符——Vue 前端因此永远拿不到，后台配了也白配。
+        "background": getattr(settings, "background", ""),
+        "opacity": float(getattr(settings, "opacity", 0.9) or 0.9),
+        # 房间文件服务器缓存：前端据此判断能否缓存、以及超限文件降级为纯 P2P
+        "roomCacheEnabled": int(getattr(settings, "roomCacheEnabled", 1) or 0),
+        "roomCacheMaxSize": int(getattr(settings, "roomCacheMaxSize", 0) or 0),
+        # 兜底值与 core/settings.py DEFAULT_CONFIG 保持一致（72 小时 = 3 天）
+        "roomCacheDefaultHours": int(getattr(settings, "roomCacheDefaultHours", 72) or 0),
+    }
+
+
+@app.post("/")
+async def get_config():
+    """首页启动时拉取的公共配置（旧路径，前端一直用它，不可下线）。"""
+    return APIResponse(detail=_public_config_payload())
 
 
 if __name__ == "__main__":

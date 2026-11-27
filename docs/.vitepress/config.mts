@@ -58,6 +58,7 @@ export default defineConfig({
                 { text: '安全设置', link: '/guide/security' },
                 { text: '系统配置', link: '/guide/configuration' },
                 { text: 'MCP 接入', link: '/guide/mcp' },
+                { text: '开放接口（健康检查/公共配置）', link: '/guide/api' },
               ],
             },
           ],
@@ -156,6 +157,10 @@ export default defineConfig({
                   link: '/en/guide/configuration',
                 },
                 { text: 'MCP Integration', link: '/en/guide/mcp' },
+                {
+                  text: 'Public Endpoints (Health / Config)',
+                  link: '/en/guide/api',
+                },
               ],
             },
           ],

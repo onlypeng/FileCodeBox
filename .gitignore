@@ -169,3 +169,6 @@ themes/
 # 一旦忽略会导致镜像里没有前端。只忽略这个隔离目录。
 frontend_dist/assets_old/
 frontend_dist/assets_old*/
+# 测试用的临时库目录（不进系统 %TEMP%，避免被批量删除保护拦住收尾清理，见 tests/conftest.py）
+.pytest_tmp/
+docs/.vitepress/dist_old*/

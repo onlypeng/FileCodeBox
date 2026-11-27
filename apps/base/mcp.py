@@ -39,13 +39,14 @@ from apps.base.dependencies import resolve_client_ip
 from apps.base.views import share_file
 from core.settings import settings
 from core.utils import sanitize_filename
+from core.version import APP_VERSION
 
 router = APIRouter(tags=["MCP"])
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
-# 本服务对外声明的 MCP serverInfo 版本。项目本身不维护独立版本号
-# （没有 pyproject/version 文件），这里只是给客户端一个稳定的标识。
-SERVER_VERSION = "1.0.0"
+# 对外声明的 MCP serverInfo 版本，与 `/health`、`/api/v1/config` 取同一个来源
+# （仓库根 VERSION 文件，见 core/version.py），避免三处各写一份对不上。
+SERVER_VERSION = APP_VERSION
 # JSON-RPC 信封本身还要占空间（base64 膨胀 4/3 + 字段名），故在文件上限之上再留余量。
 MAX_MCP_BODY_BYTES = 64 * 1024 * 1024
 
