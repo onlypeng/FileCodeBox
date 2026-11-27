@@ -18,8 +18,10 @@ WORKERS>1 必须同时满足"数据库可并发写"与"集群已启用"两个条
 import asyncio
 import html
 import os
+import re
 import time
 from contextlib import asynccontextmanager
+from functools import lru_cache
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -33,6 +35,7 @@ from apps.admin.views import admin_api
 from apps.base.models import KeyValue
 from apps.base.utils import ip_limit
 from apps.base.views import share_api, chunk_api, presign_api, collection_api, delivery_api, ws_api, room_api, compat_room_api
+from apps.base.mcp import router as mcp_router
 from core.config import ensure_settings_row, refresh_settings
 from core import cluster
 from core.cluster import LocalHub, build_hub
@@ -74,11 +77,15 @@ async def lifespan(app: FastAPI):
     # 静态资源：优先前端构建产物（frontend_dist/assets），缺失时回退主题模板 assets
     frontend_dist = BASE_DIR / "frontend_dist"
     if (frontend_dist / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=str(frontend_dist / "assets")), name="assets")
+        app.mount(
+            "/assets",
+            CachedStaticFiles(directory=str(frontend_dist / "assets")),
+            name="assets",
+        )
     else:
         app.mount(
             "/assets",
-            StaticFiles(directory=f"./{settings.themesSelect}/assets"),
+            CachedStaticFiles(directory=f"./{settings.themesSelect}/assets"),
             name="assets",
         )
 
@@ -361,6 +368,7 @@ app.include_router(delivery_api)
 app.include_router(ws_api)
 app.include_router(room_api)
 app.include_router(compat_room_api)
+app.include_router(mcp_router)
 
 
 # API 前缀：这些路径的 404 应返回 JSON（而非回退到 SPA 首页 HTML），便于前端统一处理
@@ -377,25 +385,102 @@ async def not_found_handler(request, exc=None):
     return await index(request, exc)
 
 
+# 构建产物文件名自带内容 hash，可以放心长缓存；主题目录下的静态资源升级时名字不变，
+# 只能给短缓存，过期后靠 FileResponse 自带的 ETag/Last-Modified 走 304。
+_HASHED_ASSET_RE = re.compile(
+    r"-[A-Za-z0-9_-]{8,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)$",
+    re.IGNORECASE,
+)
+_IMMUTABLE_ASSET_CACHE = "public, max-age=31536000, immutable"
+_DEFAULT_ASSET_CACHE = "public, max-age=86400"
+
+
+def _asset_cache_control(asset_path: str) -> str:
+    return (
+        _IMMUTABLE_ASSET_CACHE
+        if _HASHED_ASSET_RE.search(asset_path)
+        else _DEFAULT_ASSET_CACHE
+    )
+
+
+class CachedStaticFiles(StaticFiles):
+    """静态资源挂载：按文件名是否带 hash 决定缓存策略。
+
+    为什么不用默认 StaticFiles：它对所有文件都不给 Cache-Control，浏览器每次导航
+    都要回来问一遍 index-xxxx.js 有没有变——这些文件内容 hash 在名字里，本可以
+    一年不用问。反过来主题目录里名字固定的资源不能长缓存，否则升级后用户一直拿旧的。
+    继承而不是另写路由，是为了保留 StaticFiles 自带的路径穿越防护与 Range 支持。
+    """
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        # 304 Not Modified 也是正常的"没变"路径，同样带上缓存头保持一致
+        if response.status_code in (200, 304):
+            response.headers.setdefault("Cache-Control", _asset_cache_control(path))
+        return response
+
+
+@lru_cache(maxsize=8)
+def _render_index_html(
+    template_path: str,
+    inode: int,
+    mtime_ns: int,
+    size: int,
+    title: str,
+    description: str,
+    keywords: str,
+    opacity: str,
+    background: str,
+    relative_assets: bool,
+) -> str:
+    """按「模板文件版本 + 站点配置」缓存渲染结果。
+
+    每次请求读文件再做 5 次 replace 在高频访问下是纯浪费。key 里放 stat 是为了
+    主题被原地替换（同名文件换内容）时自动失效，不依赖任何跨模块的主动清理；
+    配置值本身进 key，管理员改完立刻生效，也不需要额外失效钩子。
+    inode 在 Windows 上可能恒为 0，真正起作用的是 mtime_ns + size。
+    """
+    content = open(template_path, "r", encoding="utf-8").read()
+    content = (
+        content.replace("{{title}}", html.escape(title))
+        .replace("{{description}}", html.escape(description))
+        .replace("{{keywords}}", html.escape(keywords))
+        .replace("{{opacity}}", html.escape(opacity))
+        .replace("{{background}}", html.escape(background))
+    )
+    # 主题模板：资源路径相对化（与旧主题 asset 引用方式兼容）；
+    # 前端构建产物（dist）：资源为绝对路径 /assets/...，由 /assets 静态挂载直接提供。
+    if relative_assets:
+        content = content.replace('"/assets/', '"assets/')
+    return content
+
+
 @app.get("/")
 async def index(request=None, exc=None):
     # 模板注入前转义，防止后台配置被篡改后注入任意 HTML/脚本（存储型 XSS 面）
     frontend_dist = BASE_DIR / "frontend_dist"
     using_dist = (frontend_dist / "index.html").is_file()
     html_file = frontend_dist / "index.html" if using_dist else BASE_DIR / f"{settings.themesSelect}/index.html"
-    content = (
-        open(html_file, "r", encoding="utf-8")
-        .read()
-        .replace("{{title}}", html.escape(str(settings.name)))
-        .replace("{{description}}", html.escape(str(settings.description)))
-        .replace("{{keywords}}", html.escape(str(settings.keywords)))
-        .replace("{{opacity}}", html.escape(str(settings.opacity)))
-        .replace("{{background}}", html.escape(str(settings.background)))
+    try:
+        stat_result = html_file.stat()
+    except OSError:
+        # 解析路径与 stat 之间文件被删/替换：如实 404，不能退回缓存内容假装 200
+        return JSONResponse(
+            status_code=404,
+            content={"code": 404, "message": "资源不存在", "detail": None},
+        )
+    content = _render_index_html(
+        str(html_file),
+        stat_result.st_ino,
+        stat_result.st_mtime_ns,
+        stat_result.st_size,
+        str(settings.name),
+        str(settings.description),
+        str(settings.keywords),
+        str(settings.opacity),
+        str(settings.background),
+        not using_dist,
     )
-    # 主题模板：资源路径相对化（与旧主题 asset 引用方式兼容）；
-    # 前端构建产物（dist）：资源为绝对路径 /assets/...，由 /assets 静态挂载直接提供，不做替换。
-    if not using_dist:
-        content = content.replace('"/assets/', '"assets/')
     return HTMLResponse(
         content=content,
         media_type="text/html",
@@ -463,6 +548,11 @@ async def get_config():
             "shareDomain": getattr(settings, "shareDomain", ""),
             # WebSocket 独立接入地址（留空 = 同源）。CDN/ESA 不转发 Upgrade 时指向直连源站域名
             "wsBaseUrl": getattr(settings, "wsBaseUrl", ""),
+            # 首页背景图与遮罩层不透明度：对齐上游 2.9.0「background 进公共配置」。
+            # 过去这两个值只在服务端主题模板里替换 {{background}}/{{opacity}}，
+            # 而 dist 产物并没有这些占位符——Vue 前端因此永远拿不到，后台配了也白配。
+            "background": getattr(settings, "background", ""),
+            "opacity": float(getattr(settings, "opacity", 0.9) or 0.9),
             # 房间文件服务器缓存：前端据此判断能否缓存、以及超限文件降级为纯 P2P
             "roomCacheEnabled": int(getattr(settings, "roomCacheEnabled", 1) or 0),
             "roomCacheMaxSize": int(getattr(settings, "roomCacheMaxSize", 0) or 0),
