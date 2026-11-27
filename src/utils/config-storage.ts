@@ -52,6 +52,8 @@ export type PublicConfig = SystemConfig & {
   notify_content?: string
   page_explain?: string
   showAdminAddr?: number
+  /** 首页底部「进入后台」图标入口开关（1=显示，0=隐藏）；后台未下发时按显示处理 */
+  showAdminEntry: number
   themesSelect?: string
   /** 前端 SPA 站点默认主题（light / dark / enterprise） */
   spaTheme?: string
@@ -107,7 +109,10 @@ export const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
   // 远程配置加载失败时房间缓存时长不会与服务端实际行为对不上
   roomCacheEnabled: 1,
   roomCacheMaxSize: 100,
-  roomCacheDefaultHours: 72
+  roomCacheDefaultHours: 72,
+  // 与后端 DEFAULT_CONFIG 一致（默认显示）：配置请求失败时入口不该凭空消失，
+  // 否则管理员在首页找不到进后台的按钮，而它本该是唯一入口。
+  showAdminEntry: 1
 }
 
 export const DEFAULT_CONFIG_STATE: ConfigState = {
@@ -132,6 +137,7 @@ export const DEFAULT_CONFIG_STATE: ConfigState = {
   s3_access_key_id: '',
   background: '',
   showAdminAddr: 0,
+  showAdminEntry: DEFAULT_PUBLIC_CONFIG.showAdminEntry,
   page_explain: '',
   s3_secret_access_key: '',
   aws_session_token: '',
@@ -224,6 +230,7 @@ export function toPublicConfig(config: Partial<ConfigState> | null | undefined):
     // 兼容旧后端返回 explain 字段名的情况
     page_explain: config.page_explain ?? (config as ConfigState & { explain?: string }).explain,
     showAdminAddr: config.showAdminAddr,
+    showAdminEntry: config.showAdminEntry,
     themesSelect: config.themesSelect,
     spaTheme: config.spaTheme,
     background: config.background,

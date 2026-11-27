@@ -63,6 +63,8 @@ export interface ConfigState {
   s3_access_key_id: string
   background: string
   showAdminAddr: number
+  /** 首页底部是否显示「进入后台」图标入口（1=显示，0=隐藏）；只影响该入口，不影响鉴权 */
+  showAdminEntry: number
   page_explain: string
   s3_secret_access_key: string
   aws_session_token: string

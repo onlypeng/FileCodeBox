@@ -339,6 +339,19 @@ const onThemeChange = async (event: Event) => {
           :disabled-text="t('common.disabled')"
           @toggle="toggleConfigFlag('openUpload')"
         />
+
+        <div class="space-y-2">
+          <SettingSwitch
+            :label="t('manage.settings.showAdminEntry')"
+            :model-value="config.showAdminEntry"
+            :enabled-text="t('common.enabled')"
+            :disabled-text="t('common.disabled')"
+            @toggle="toggleConfigFlag('showAdminEntry')"
+          />
+          <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
+            {{ t('manage.settings.showAdminEntryHint') }}
+          </p>
+        </div>
       </section>
 
       <!-- ========== 分组2：界面与后台（全局 + 后台管理） ========== -->

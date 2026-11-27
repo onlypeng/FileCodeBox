@@ -87,7 +87,10 @@
             >
               <InboxIcon class="w-4 h-4" />
             </router-link>
+            <!-- 后台入口：后台「系统设置 → 首页显示进入后台入口」可关掉。
+                 只藏图标，路由与鉴权不变——知道地址的人仍可直接访问 /#/login。 -->
             <router-link
+              v-if="showAdminEntry"
               to="/login"
               class="hover:text-indigo-300 transition duration-300 flex items-center"
               :class="[isDarkMode ? 'text-gray-400 hover:text-indigo-400' : 'text-gray-500 hover:text-indigo-600']"
@@ -318,6 +321,11 @@ const backgroundOpacity = computed(() => {
   const v = Number(config.value.opacity)
   return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.9
 })
+
+// 后台入口开关：只有后台明确把它存成 0 才隐藏。
+// 用"等于 0 才隐藏"而不是真值判断，是因为这个值可能来自旧版 localStorage（undefined）
+// 或还没升级的后端（字段缺失）——那些情况都该保持入口可见，否则管理员进不去后台。
+const showAdminEntry = computed(() => Number(config.value.showAdminEntry ?? 1) !== 0)
 
 const retrieveFlow = useRetrieveFlow()
 const retrieveUrls = useRetrieveUrls()

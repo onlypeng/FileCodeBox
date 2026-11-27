@@ -777,6 +777,8 @@ export default {
       },
       expirationType: '过期方式',
       guestUpload: '允许游客上传',
+      showAdminEntry: '首页显示「进入后台」入口',
+      showAdminEntryHint: '关闭后首页底部的后台图标入口不再显示，适合对外公开的部署。只藏入口，不改变鉴权：知道地址仍可直接访问 /#/login。',
       errorLimits: '访问保护',
       errorPerMinute: '检测时间窗口（在此时间内统计错误次数）',
       errorCountLimit: '允许错误次数（超过后临时封禁）',

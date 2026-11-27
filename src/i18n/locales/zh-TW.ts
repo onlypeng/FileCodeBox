@@ -779,6 +779,8 @@ export default {
       },
       expirationType: '過期方式',
       guestUpload: '允许游客上傳',
+      showAdminEntry: '首頁顯示「進入後台」入口',
+      showAdminEntryHint: '關閉後首頁底部的後台圖標入口不再顯示，適合對外公開的部署。只藏入口，不改變鑑權：知道地址仍可直接訪問 /#/login。',
       errorLimits: '访问保护',
       errorPerMinute: '檢測時間窗口（在此時間內統計錯誤次數）',
       errorCountLimit: '允许錯誤次數（超過後臨時封禁）',

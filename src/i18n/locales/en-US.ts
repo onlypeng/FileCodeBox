@@ -774,6 +774,8 @@ export default {
         day: 'day'
       },
       guestUpload: 'Allow Guest Uploads',
+      showAdminEntry: 'Show "Admin Panel" entry on home page',
+      showAdminEntryHint: 'When off, the admin icon at the bottom of the home page is hidden — useful for public deployments. This only hides the entry, not auth: /#/login still works if you know the URL.',
       errorLimits: 'Access Protection',
       errorRateLimit: 'Detection Window (count errors within this period)',
       errorPerMinute: 'Detection Window (count errors within this period)',
