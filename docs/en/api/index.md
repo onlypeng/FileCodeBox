@@ -240,7 +240,14 @@ See the multi-instance part of [Getting Started](/en/guide/getting-started).
 | `GET` | `/admin/network/turn-check` | TURN connectivity check |
 | `GET` | `/admin/config/get` | Read full config |
 | `PATCH` | `/admin/config/update` | Update config (whitelisted keys only) |
-| `GET` | `/admin/file/list` | File list |
+| `GET` | `/admin/file/list` | File list (`status` / `health` filters; each row carries `status` and `health_state/severity/reasons`) |
+| `GET` | `/admin/file/summary` | Health summary (site-wide, for the dashboard strip; separate so paging doesn't recompute it) |
+| `GET` | `/admin/file/view-presets` | List saved views |
+| `PATCH` | `/admin/file/view-presets` | Create/update a saved view (`id` empty = create) |
+| `DELETE` | `/admin/file/view-presets` | Delete a saved view (id in body) |
+| `GET` | `/admin/local/lists` | Browse `<data>/local` (paths relative to that root; escapes return 400) |
+| `POST` | `/admin/local/share` | Turn a local file into a share (hard link first, copy on cross-device) |
+| `DELETE` | `/admin/local/delete` | Delete a local file (409 while still referenced by a share) |
 | `GET` | `/admin/file/{file_id}` | File detail |
 | `PATCH` | `/admin/file/{file_id}` | Update file |
 | `PATCH` | `/admin/file/{file_id}/expire` | Change expiry |

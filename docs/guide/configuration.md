@@ -34,6 +34,7 @@
 | `openUpload` | int | `1` | 是否开放上传（0=关闭，仅管理员可传） |
 | `uploadSize` | int | `104857600` | 单文件上限（**字节**），默认 100MB |
 | `fileTypeWhitelist` | string | `""` | 扩展名白名单，逗号分隔（`jpg,png,pdf`）；空 = 不限制 |
+| `fileMagicCheck` | int | `1` | 校验文件头与扩展名是否相符（1=校验）。只校验表内已知类型，未知扩展名放行；改后缀传输的业务可关闭 |
 | `expireStyle` | list | `day,hour,minute,forever,count` | 允许选择的过期方式 |
 | `maxTextLength` | int | `200000` | 纯文本分享/备注的最大**字符**数 |
 | `uploadMinute` | int | `1` | 上传限流时间窗口（分钟） |
@@ -68,6 +69,8 @@
 | 配置项 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `admin_token` | string | `FileCodeBox2023` | 管理员口令，**首次登录强制修改** |
+| `adminSessionExpireDays` | int | `30` | 后台登录令牌有效期（天，1~365）。只影响新签发的令牌，已登录会话按签发时的有效期走完 |
+| `mcpRequireToken` | int | `0` | MCP（`/mcp`）是否强制管理员令牌。`0` = 跟随「允许游客上传」策略；`1` = 即使开放游客上传，Agent 也必须带令牌才能创建分享（`initialize` / `tools/list` 始终匿名可用） |
 | `errorMinute` | int | `1` | 取件码猜错限流窗口（分钟） |
 | `errorCount` | int | `10` | 窗口内允许的猜错次数 |
 | `auditLogRetentionDays` | int | `90` | 审计日志保留天数（0=不清理） |

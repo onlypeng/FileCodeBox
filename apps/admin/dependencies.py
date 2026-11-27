@@ -55,16 +55,28 @@ def _get_jwt_secret() -> str:
     return settings.admin_token
 
 
-def create_token(data: dict, expires_in: int = 3600 * 24 * 30) -> str:
+def create_token(data: dict, expires_in: int = 0) -> str:
     """签发 JWT（HS256，标准 base64url）。
 
-    默认有效期 30 天：后台是低频操作，短有效期只会逼管理员反复登录。
+    默认有效期取后台配置 `adminSessionExpireDays`（默认 30 天）：后台是低频操作，
+    短有效期只会逼管理员反复登录。**不能把配置值写成函数默认参数**（默认参数在
+    函数定义时求值一次，之后改配置永远不生效），所以这里用 0 表示"未指定"，
+    进函数体再读当前配置。
     payload 里的 `jti` 仅为唯一性而生成，**服务端不记录**，因此它目前不参与
     任何撤销判断——不要误以为能用它做黑名单。
 
     :param data: 数据负载（后台签发时固定带 `is_admin=True`）
-    :param expires_in: 过期时间(秒)
+    :param expires_in: 过期时间(秒)；0 = 按配置计算
     """
+    if expires_in <= 0:
+        try:
+            days = int(getattr(settings, "adminSessionExpireDays", 30) or 30)
+        except (TypeError, ValueError):
+            days = 30
+        # 配置越界时收敛而不是拒绝登录：这里的失败会表现为"登录 500"，
+        # 而管理员此刻最需要的是能进后台把值改回来。
+        days = min(max(days, 1), 365)
+        expires_in = 3600 * 24 * days
     header = base64.urlsafe_b64encode(
         json.dumps({"alg": "HS256", "typ": "JWT"}).encode()
     ).decode().rstrip("=")

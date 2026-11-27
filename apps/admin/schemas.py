@@ -99,10 +99,16 @@ class UpdateConfigRequest(BaseModel):
     webdav_root_path: Optional[str] = None
     webdav_proxy: Optional[int] = None
     admin_token: Optional[str] = None
+    # 后台 Token 有效期（天，1~365；只影响新签发的 Token）
+    adminSessionExpireDays: Optional[int] = None
     openUpload: Optional[int] = None
     uploadSize: Optional[int] = None
     # 上传文件类型白名单（逗号分隔扩展名，空 = 不限制）
     fileTypeWhitelist: Optional[str] = None
+    # 上传文件头（magic bytes）校验开关（1=校验/0=关闭）
+    fileMagicCheck: Optional[int] = None
+    # MCP 是否强制管理员 Token（1=必须/0=跟随游客上传策略）
+    mcpRequireToken: Optional[int] = None
     expireStyle: Optional[list] = None
     uploadMinute: Optional[int] = None
     enableChunk: Optional[int] = None
@@ -179,6 +185,40 @@ class UpdateConfigRequest(BaseModel):
     # 白名单到此为止。dbType / dbHost / dbPort / dbName / dbUser / dbPassword /
     # dbSchema / redisUrl **故意不在此列**（基础设施配置，后台改了不生效且会误导运维），
     # 完整理由见本类 docstring；新增字段前请先读那段。
+
+
+class FileViewPresetData(BaseModel):
+    """列表视图预设的保存请求（新建与更新共用）。
+
+    `id` 为空 = 新建；非空 = 更新那条。不带 `page/size`：
+    预设描述的是"看哪一批"，不是"翻到第几页"。
+    """
+    id: Optional[str] = None
+    name: str
+    filters: Optional[dict] = None
+
+
+class FileViewPresetDeleteData(BaseModel):
+    """删除视图预设。id 走请求体而非路径：与后台其它删除接口保持一致，
+    且预设 id 不是自增主键，放路径里容易被当成资源标识做缓存。"""
+    id: str
+
+
+class LocalShareData(BaseModel):
+    """把 `<data>/local` 下的一个已有文件变成分享。
+
+    `filename` 是**相对 local 根目录**的路径（`a/b.zip`），不是绝对路径：
+    绝对路径由服务端拼，客户端无法指定根目录之外的文件。
+    """
+    filename: str
+    expire_style: str = "day"
+    expire_value: int = 1
+    remark: Optional[str] = None
+
+
+class LocalFileData(BaseModel):
+    """删除 `<data>/local` 下的文件（相对路径）。"""
+    filename: str
 
 
 class ExtendExpireRequest(BaseModel):

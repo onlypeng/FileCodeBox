@@ -234,7 +234,14 @@ curl -X POST "http://localhost:12345/share/file/" -F "remark=要分享的文本�
 | `GET` | `/admin/network/turn-check` | TURN 连通性自检 |
 | `GET` | `/admin/config/get` | 读取全量配置 |
 | `PATCH` | `/admin/config/update` | 更新配置（白名单制） |
-| `GET` | `/admin/file/list` | 文件列表 |
+| `GET` | `/admin/file/list` | 文件列表（`status` / `health` 筛选；每条带 `status` 与 `health_state/severity/reasons`） |
+| `GET` | `/admin/file/summary` | 健康度汇总（全站口径，后台统计条用；与列表分开避免每页重算） |
+| `GET` | `/admin/file/view-presets` | 列出列表视图预设 |
+| `PATCH` | `/admin/file/view-presets` | 新建/更新视图预设（`id` 为空=新建） |
+| `DELETE` | `/admin/file/view-presets` | 删除视图预设（id 走请求体） |
+| `GET` | `/admin/local/lists` | 浏览 `<data>/local` 目录（路径相对该根，越界即 400） |
+| `POST` | `/admin/local/share` | 把本地文件变成分享（硬链接优先，跨盘退化为复制） |
+| `DELETE` | `/admin/local/delete` | 删除本地文件（仍被分享引用时 409） |
 | `GET` | `/admin/file/{file_id}` | 文件详情 |
 | `PATCH` | `/admin/file/{file_id}` | 修改文件 |
 | `PATCH` | `/admin/file/{file_id}/expire` | 修改有效期 |

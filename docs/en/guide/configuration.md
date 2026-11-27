@@ -36,6 +36,7 @@ environment variables and restart.
 | `openUpload` | int | `1` | Allow uploads (0 = admin only) |
 | `uploadSize` | int | `104857600` | Per-file limit in **bytes**, default 100MB |
 | `fileTypeWhitelist` | string | `""` | Comma-separated extensions (`jpg,png,pdf`); empty = unrestricted |
+| `fileMagicCheck` | int | `1` | Verify that the file header matches the extension (1 = on). Only known types are checked and unknown extensions pass through, so workflows that rename files on purpose can switch it off |
 | `expireStyle` | list | `day,hour,minute,forever,count` | Expiry modes offered to uploaders |
 | `maxTextLength` | int | `200000` | Max **characters** for a text share or remark |
 | `uploadMinute` | int | `1` | Upload rate-limit window (minutes) |
@@ -72,6 +73,8 @@ cleanup loop exits immediately, so disk usage only grows and you must prune it y
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `admin_token` | string | `FileCodeBox2023` | Admin password; **forced change on first login** |
+| `adminSessionExpireDays` | int | `30` | Admin token lifetime in days (1–365). Applies to newly issued tokens only; sessions already logged in run out their original lifetime |
+| `mcpRequireToken` | int | `0` | Require an admin token for MCP (`/mcp`). `0` = follow the "anonymous uploads" policy; `1` = agents must present a token even when anonymous uploads are on (`initialize` / `tools/list` stay anonymous) |
 | `errorMinute` | int | `1` | Wrong-pickup-code rate-limit window (minutes) |
 | `errorCount` | int | `10` | Wrong attempts allowed in that window |
 | `auditLogRetentionDays` | int | `90` | Audit log retention in days (0 = never prune) |

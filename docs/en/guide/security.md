@@ -134,6 +134,40 @@ The default configuration `errorMinute=1, errorCount=1` is very strict, meaning 
 - 100MB = 100 * 1024 * 1024 = `104857600`
 - 1GB = 1024 * 1024 * 1024 = `1073741824`
 
+### File header check (magic bytes)
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `fileMagicCheck` | int | `1` | Verify the file header matches its extension (1 = on, 0 = off) |
+
+An extension whitelist only looks at the extension, and the extension is whatever the uploader
+typed: rename `evil.exe` to `a.png` and it passes. With the header check on, the server reads
+the first bytes at write time and compares them against the real type, rejecting mismatches (403).
+
+- **Only known types are checked**: png/jpg/gif/webp/ico/pdf/zip family (including
+  docx/xlsx/pptx/apk/jar/epub), rar/7z/gz/ole (doc/xls/ppt/msg)/rtf, mp3/flac/ogg/wav,
+  avi/mp4/mkv/flv, exe/elf/deb. **Extensions not in the table pass through** — unknown formats
+  have no authoritative signature, so checking them would only cause false rejections.
+- **Chunked uploads can only be verified after merging**: a single chunk's header is a middle
+  fragment and means nothing. If verification fails, the just-merged file is deleted first, so
+  no orphan is left behind.
+- **No deep parsing on purpose**: PDF/ZIP internals are not inspected, and this is not a virus
+  scanner (that is a separate optional hook). The goal is blocking "rename the suffix and hope",
+  not content auditing.
+- If your workflow intentionally renames files on transfer (e.g. `.bin` shipped as `.dat`), turn
+  it off; extension-only matching resumes.
+
+### Deployment self-check
+
+Once running, open `/setup` for a read-only health check: data directory writability, presence
+of frontend assets, the active storage backend, whether the worker configuration
+(`serverWorkers`) matches the capabilities actually available, database connectivity, and
+whether the default password / `JWT_SECRET` / `ENCRYPTION_KEY` are still unset.
+
+Security findings are only shown with `?token=<admin_token>` — otherwise anyone opening `/setup`
+could read "this site still uses the default password", which is a to-do list for an attacker.
+The page is **read-only**: it never writes `.env` and never changes configuration.
+
 ### File Expiration Settings
 
 Through file expiration mechanisms, you can automatically clean up expired files, reducing storage usage and security risks:

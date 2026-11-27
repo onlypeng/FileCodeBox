@@ -43,7 +43,8 @@ from apps.admin.dependencies import (
     get_file_service,
     get_config_service,
 )
-from apps.admin.schemas import IDData, LoginData, ChangePasswordRequest, UpdateConfigRequest, ExtendExpireRequest, UpdateFileRequest, UpdateRoomRequest
+from apps.admin.schemas import IDData, LoginData, ChangePasswordRequest, UpdateConfigRequest, ExtendExpireRequest, UpdateFileRequest, UpdateRoomRequest, FileViewPresetData, FileViewPresetDeleteData, LocalShareData, LocalFileData
+from apps.admin.local_files import LocalFileService
 from core.response import APIResponse
 from apps.base.models import FileCodes, FileItem, KeyValue, CollectionBox, CollectionFile, Room, RoomMessage, RoomCachedFile, AuditLog
 from apps.base.utils import ip_limit
@@ -495,15 +496,21 @@ async def file_list(
     size: int = 10,
     keyword: str = "",
     status: str = "",
+    health: str = "",
     file_service: FileService = Depends(get_file_service),
 ):
-    """文件列表（分页 + 关键字 + 有效/过期筛选）。
+    """文件列表（分页 + 关键字 + 有效/过期 + 健康度筛选）。
 
     权限：管理员。副作用：无（只读）。
     注意列表**排除收件箱投递件**——它们复用同一张表但不是文件分享，
     在这里删掉会连带清空别人的收件箱（收件箱请在收件箱页管理）。
+
+    `health` 取值见 `FileService.HEALTH_FILTERS`；非法值按"不过滤"处理
+    （与 `status` 一致：前端发了个后端不认识的枚举，不该把列表清空）。
+    每条记录都带 `status` 与 `health_state/severity/reasons`，
+    前端只负责显示，不重复实现过期判定。
     """
-    files, total = await file_service.list_files(page, size, keyword, status)
+    files, total = await file_service.list_files(page, size, keyword, status, health)
     return APIResponse(
         detail={
             "page": page,
@@ -512,6 +519,97 @@ async def file_list(
             "total": total,
         }
     )
+
+
+@admin_api.get("/file/summary")
+async def file_summary(file_service: FileService = Depends(get_file_service)):
+    """文件健康度汇总（后台统计条）。
+
+    权限：管理员。副作用：无（只读）。
+
+    **与 `/file/list` 分开**：汇总要遍历全表，列表每翻一页都算一遍会让
+    大库的分页请求明显变慢，而汇总值在翻页时并不会变。前端只在
+    进入页面、切换筛选、增删改之后各调一次。
+    """
+    return APIResponse(detail=await file_service.health_summary())
+
+
+@admin_api.get("/file/view-presets")
+async def file_view_presets_list(file_service: FileService = Depends(get_file_service)):
+    """列出所有列表视图预设。
+
+    权限：管理员。副作用：无（只读）。
+    预设存在 `KeyValue(key="admin_file_view_presets")`，是**全站共享**的：
+    本项目只有一个管理员，做"每人一份"只会多出一层永远不会用到的隔离。
+    """
+    return APIResponse(detail=await file_service.list_file_view_presets())
+
+
+@admin_api.patch("/file/view-presets")
+async def file_view_presets_save(
+    data: FileViewPresetData,
+    file_service: FileService = Depends(get_file_service),
+):
+    """新建/更新视图预设（`id` 为空 = 新建）。
+
+    权限：管理员。副作用：写 KeyValue + 审计（create/update 两种 action）。
+    用 PATCH 而不是 POST：语义是"把当前筛选保存成某个名字"，幂等——
+    重复保存同一组筛选不会产生多条记录。
+    """
+    return APIResponse(
+        detail=await file_service.save_file_view_preset(data.id, data.name, data.filters or {})
+    )
+
+
+@admin_api.delete("/file/view-presets")
+async def file_view_presets_delete(
+    data: FileViewPresetDeleteData,
+    file_service: FileService = Depends(get_file_service),
+):
+    """删除视图预设。
+
+    权限：管理员。副作用：写 KeyValue + 审计（先写后删，否则名字已经没了）。
+    id 走请求体，与后台其它删除接口一致。
+    """
+    return APIResponse(detail=await file_service.delete_file_view_preset(data.id))
+
+
+@admin_api.get("/local/lists")
+async def local_file_lists(path: str = ""):
+    """浏览 `<data>/local` 下的文件与目录。
+
+    权限：管理员。副作用：无（只读；根目录不存在时会创建空目录）。
+    路径一律相对 local 根解析，resolve 后仍在根外即 400——这一层不做任何例外，
+    否则一个 `../../etc` 就能把整台机器的目录列出来。
+    """
+    return APIResponse(detail=await LocalFileService().list_files(path))
+
+
+@admin_api.post("/local/share")
+async def local_file_share(data: LocalShareData):
+    """把本地文件变成一个分享（优先硬链接，跨盘退化为复制）。
+
+    权限：管理员。副作用：落一份新文件实体 + 建 FileCodes 记录 + 写审计
+    `local_file_share`。
+
+    **为什么不是"引用"**：引用式分享会让删除分享记录与原始文件互相影响，
+    而这里的语义是"给运维已经在磁盘上的文件开一个取件码"，两件事应当解耦。
+    """
+    return APIResponse(
+        detail=await LocalFileService().share_file(
+            data.filename, data.expire_style, data.expire_value, data.remark or ""
+        )
+    )
+
+
+@admin_api.delete("/local/delete")
+async def local_file_delete(data: LocalFileData):
+    """删除本地文件。
+
+    权限：管理员。副作用：删物理文件 + 写审计 `local_file_delete`。
+    **先查引用**：仍有分享记录指向该文件时返回 409（见 LocalFileService 注释）。
+    """
+    return APIResponse(detail=await LocalFileService().delete_file(data.filename))
 
 
 @admin_api.get("/file/{file_id}")

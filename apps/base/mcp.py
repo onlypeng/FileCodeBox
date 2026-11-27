@@ -21,6 +21,10 @@
 - **不接受跨站浏览器请求**：`/mcp` 是给本机 Agent/CLI 用的，浏览器页面发来的
   跨站 POST 一律拒（`Sec-Fetch-Site: cross-site` 或 Origin 与 Host 不符），
   避免任意网页借用户浏览器向本机服务写文件。
+- **鉴权不跟随「游客上传」一刀切**：另有后台开关 `mcpRequireToken`，
+  可让网页匿名可用而 MCP 必须带管理员 Token（见 `_mcp_token_required`）。
+  `initialize` / `tools/list` 始终匿名可访问——否则 Agent 连"需要令牌"这件事
+  都无从发现（拿不到 401 之外的任何信息）。
 """
 import base64
 import binascii
@@ -34,7 +38,7 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
 
-from apps.admin.dependencies import share_required_login
+from apps.admin.dependencies import _require_admin_payload, share_required_login
 from apps.base.dependencies import resolve_client_ip
 from apps.base.views import share_file
 from core.settings import settings
@@ -196,10 +200,40 @@ class McpAuthError(Exception):
         self.detail = detail
 
 
+async def _mcp_token_required() -> bool:
+    """MCP 是否强制管理员 Token（后台配置 `mcpRequireToken`）。
+
+    为什么要独立开关，而不是复用 `openUpload`：这两个策略的边界不同。
+    `openUpload` 回答的是"陌生人能不能用本站"；`mcpRequireToken` 回答的是
+    "机器调用算不算陌生人"。常见部署是**网页匿名可用、MCP 必须带令牌**——
+    网页有页面说明与举报入口，而 Agent 是程序化批量写入，一旦被当成免费
+    图床上传接口，滥用成本全落在站主身上。
+
+    归一化与 `main.py:_flag01` 同口径（库里的值可能是字符串 "0"），
+    但失败方向相反：这里**判不出来按"不需要 Token"处理**，因为传错值导致
+    所有 Agent 突然 401 的故障面，比"少了一道限制"更难被发现和归因；
+    且默认值本身就是 0，保持与升级前行为一致。
+    """
+    value = getattr(settings, "mcpRequireToken", 0)
+    if isinstance(value, bool):
+        return value
+    try:
+        return int(str(value).strip()) != 0
+    except (TypeError, ValueError):
+        return str(value).strip().lower() in {"true", "on", "yes", "enabled"}
+
+
 async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
     # 鉴权放在最前面：这是唯一应当以 HTTP 401/403 结束的分支。
+    # 两个分支的差别只在"匿名算不算允许"：
+    # - mcpRequireToken=1：匿名直接 401（凭证缺失，Agent 该去配 Token）
+    # - 否则沿用分享上传的准入策略（openUpload=0 时才要求 Token，且缺 Token 是 403）
     try:
-        await share_required_login(request.headers.get("authorization", ""))
+        authorization = request.headers.get("authorization", "")
+        if await _mcp_token_required():
+            _require_admin_payload(authorization)
+        else:
+            await share_required_login(authorization)
     except HTTPException as exc:
         raise McpAuthError(exc.status_code, str(exc.detail))
     ip = resolve_client_ip(request)

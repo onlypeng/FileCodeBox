@@ -36,6 +36,7 @@ from apps.base.models import KeyValue
 from apps.base.utils import ip_limit
 from apps.base.views import share_api, chunk_api, presign_api, collection_api, delivery_api, ws_api, room_api, compat_room_api
 from apps.base.mcp import router as mcp_router
+from apps.base.setup import router as setup_router
 from core.config import ensure_settings_row, refresh_settings
 from core import cluster
 from core.cluster import LocalHub, build_hub
@@ -370,6 +371,8 @@ app.include_router(ws_api)
 app.include_router(room_api)
 app.include_router(compat_room_api)
 app.include_router(mcp_router)
+# 部署自检页必须在 SPA 兜底（404 handler → index）之前注册，否则永远返回首页
+app.include_router(setup_router)
 
 
 # API 前缀：这些路径的 404 应返回 JSON（而非回退到 SPA 首页 HTML），便于前端统一处理
@@ -557,6 +560,9 @@ async def api_v1_config():
                     "room": True,
                     "media_share": True,
                     "mcp": True,
+                    # MCP 是否要求管理员 Token：Agent 据此决定是直接调还是先要凭据，
+                    # 不必靠"试一次拿 401"来发现
+                    "mcp_require_token": bool(_flag01(getattr(settings, "mcpRequireToken", 0), 0)),
                 },
                 "limits": {
                     "upload_size": getattr(settings, "uploadSize", 0),

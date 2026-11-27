@@ -109,10 +109,24 @@ DEFAULT_CONFIG = {
     "webdav_root_path": "filebox_storage",
     "webdav_proxy": 0,
     "admin_token": "FileCodeBox2023",
+    # 后台登录 Token 有效期（天，1~365）。默认 30 天：后台是低频操作，
+    # 短有效期只会逼管理员反复登录。改小只影响**新签发**的 Token，
+    # 存量 Token 仍按签发时的 exp 走完。
+    "adminSessionExpireDays": 30,
     "openUpload": 1,
     "uploadSize": 1024 * 1024 * 100,
     # 上传文件类型白名单（逗号分隔的扩展名，如 "jpg,png,pdf"；空 = 不限制）
     "fileTypeWhitelist": "",
+    # 上传时校验文件头（magic bytes）与扩展名是否相符（1=校验，0=关闭）。
+    # 只对**表里登记的已知类型**校验，未知扩展名一律放行，因此默认开启的误伤面很小；
+    # 但仍保留开关：某些业务就是要把 .doc 改名为 .txt 传（内部约定），
+    # 校验会把它们拦住，此时管理员需要一个明确的出口而不是改代码。
+    "fileMagicCheck": 1,
+    # MCP（/mcp）是否强制要求管理员 Token（1=必须，0=跟随「游客上传」策略）。
+    # 默认 0 = 保持接入 MCP 之前的行为：openUpload=1 时匿名 Agent 可直接创建分享码。
+    # 只影响 tools/call（真正写数据的入口）；initialize / tools/list 不涉及写入，
+    # 始终匿名可访问，否则 Agent 连"有哪些能力"都发现不了。
+    "mcpRequireToken": 0,
     "expireStyle": ["day", "hour", "minute", "forever", "count"],
     "uploadMinute": 1,
     "enableChunk": 0,

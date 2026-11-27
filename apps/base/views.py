@@ -107,6 +107,7 @@ from core.room_cache import (
 )
 from core.room_token import issue_member_token, verify_member_token
 from core.file_dedup import find_duplicate_file, delete_physical_files
+from core.file_validation import verify_upload, verify_merged_file
 from core.audit import record
 from core.storage import storages, FileStorageInterface, create_zip_stream
 from core.utils import (
@@ -313,6 +314,9 @@ async def share_file(
     if len(upload_files) == 1:
         f = upload_files[0]
         _validate_file_type(f.filename or "")
+        # 白名单只看后缀，这里再核对文件头：挡住「把 exe 改名成 jpg」这类伪装。
+        # 必须在 save_file 之前，且校验函数内部会把读指针复位，不影响后续落盘。
+        await verify_upload(f, f.filename or "")
         file_size = await validate_file_size(f, settings.uploadSize)
         path, suffix, prefix, uuid_file_name, save_path = await get_file_path_name(f)
         await file_storage.save_file(f, save_path)
@@ -367,6 +371,7 @@ async def share_file(
     validated_files = []
     for idx, f in enumerate(upload_files):
         _validate_file_type(f.filename or "")
+        await verify_upload(f, f.filename or "")
         file_size = await validate_file_size(f, settings.uploadSize)
         total_size += file_size
         if total_size > settings.uploadSize:
@@ -1256,6 +1261,16 @@ async def complete_upload(
     try:
         # 合并文件并计算哈希（服务端权威值）
         _, file_hash = await storage.merge_chunks(upload_id, chunk_info, save_path)
+        # 分片不是完整文件，只能在合并后核对文件头。校验失败必须把刚合并出来的
+        # 文件删掉再抛，否则会留下一个「上传被拒但占着磁盘」的孤儿。
+        try:
+            verify_merged_file(save_path, chunk_info.file_name)
+        except HTTPException:
+            try:
+                await storage.delete_file_by_path(path, f"{prefix}{suffix}")
+            except Exception:
+                pass
+            raise
 
         # ===== 秒传：同内容只存一份 =====
         # 用服务端算出的哈希查已有未过期文件，命中则复用其落盘、丢弃本次合并结果。
@@ -1457,6 +1472,9 @@ async def presign_upload_proxy(
 
     storage: FileStorageInterface = storages[settings.file_storage]()
     try:
+        # 代理上传是"整包经过本服务"的唯一时机；直传模式服务端拿不到字节，
+        # 只能在 confirm 阶段对远端对象做大小/存在性核对（见 confirm 路由注释）。
+        await verify_upload(file, session.file_name)
         await storage.save_file(file, session.save_path)
     except Exception as e:
         raise HTTPException(500, "文件保存失败，请重试")
@@ -2271,6 +2289,8 @@ async def delivery_upload(
     collection_file = None
     try:
         file_size = await validate_file_size(file, settings.uploadSize)
+        # 投递是无账号入口，伪装类型在这里的价值更高（投给别人的箱子更像可信来源）
+        await verify_upload(file, file.filename or "")
 
         # 事务内校验收件箱容量并创建投递记录（防止并发超满）
         async with in_transaction():
@@ -2375,6 +2395,14 @@ async def complete_delivery_chunk_upload(
 
     try:
         _, _ = await storage.merge_chunks(upload_id, chunk_info, save_path)
+        try:
+            verify_merged_file(save_path, chunk_info.file_name)
+        except HTTPException:
+            try:
+                await storage.delete_file_by_path(path, f"{prefix}{suffix}")
+            except Exception:
+                pass
+            raise
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception:
@@ -3255,6 +3283,9 @@ async def upload_room_cache_file(
 
     # 复用文件柜的文件类型白名单（房间缓存此前走独立路径，不受该限制约束）
     _check_file_type_allowed(file.filename or "")
+    # 房间缓存同样是「把字节写进服务器磁盘」，伪装类型在这里额外危险：
+    # 文件会在房间成员间以"某某.jpg"的名字流通。校验在读流之前，读完会复位指针。
+    await verify_upload(file, file.filename or "")
     # 鉴权：必须是本房间成员（当前在线，或持有有效的短期成员令牌）。
     # client_id 由服务端签发、令牌用应用密钥签名，未加入房间者都无法取得。
     # 此前无任何校验，任何拿到房间码的人都能往服务器磁盘写文件并耗尽配额。
