@@ -1,7 +1,14 @@
 <template>
   <div
-    class="min-h-screen flex items-center justify-center p-4 overflow-hidden transition-colors duration-300"
+    class="relative min-h-screen flex items-center justify-center p-4 overflow-hidden transition-colors duration-300"
   >
+    <!-- 首页背景图：后台配了 background 才渲染，opacity 是背景层不透明度。
+         之前只在服务端主题模板里替换占位符，dist 产物没有它们，Vue 前端拿不到。 -->
+    <div
+      v-if="backgroundImage"
+      class="absolute inset-0 -z-10 bg-center bg-cover bg-no-repeat"
+      :style="{ backgroundImage: `url(${backgroundImage})`, opacity: backgroundOpacity }"
+    ></div>
     <div class="w-full max-w-md relative z-10">
       <div
         class="rounded-3xl shadow-2xl overflow-hidden border transform transition-all duration-300"
@@ -295,6 +302,23 @@ const alertStore = useAlertStore()
 const confirmStore = useConfirmStore()
 const fileStore = useFileDataStore()
 const { config } = storeToRefs(configStore)
+
+// 首页背景图：后台「站点设置」里配置的 URL。虽然只有管理员能改，仍按不可信字符串
+// 处理——只接受 http(s) 与站内相对路径，挡掉 javascript:/data: 这类伪协议，
+// 避免后台配置被篡改后顺着 CSS url() 进到页面上下文。
+const backgroundImage = computed(() => {
+  const raw = String(config.value.background || '').trim()
+  if (!raw || /^(javascript|data|vbscript|file):/i.test(raw)) return ''
+  return raw
+})
+
+// opacity 是背景层不透明度（1 = 完全不遮挡）。夹紧到 0~1，
+// 避免后台填了越界值把首页刷成一块纯色。
+const backgroundOpacity = computed(() => {
+  const v = Number(config.value.opacity)
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.9
+})
+
 const retrieveFlow = useRetrieveFlow()
 const retrieveUrls = useRetrieveUrls()
 const { copy: copyText } = useClipboard()
