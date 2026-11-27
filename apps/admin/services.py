@@ -239,6 +239,7 @@ class ConfigService:
                 "openUpload",
                 "port",
                 "s3_proxy",
+                "showAdminEntry",
                 "uploadRateLimitCount",
                 "uploadMinute",
                 "uploadSize",

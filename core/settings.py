@@ -150,7 +150,15 @@ DEFAULT_CONFIG = {
     "serverWorkers": 1,
     "serverHost": "0.0.0.0",
     "serverPort": 12345,
+    # 历史遗留字段（上游语义「首页显示后台地址」），从未接入任何消费点，
+    # 存量库里恒为 0。**不要再往它上面加逻辑**：默认值 0 会把入口判成"隐藏"，
+    # 存量部署一升级就会静默丢掉后台入口，而管理员此时恰好进不去后台改回来。
     "showAdminAddr": 0,
+    # 首页底部是否显示「进入后台」图标入口（1=显示，0=隐藏）。
+    # 与上面的 showAdminAddr 分开登记就是为避开那个 0 默认值陷阱：本项默认 1，
+    # 等于保持改动前「入口常显」的行为，管理员想收起来再主动关掉。
+    # 只影响首页这个图标；鉴权与路由不变（直接访问 /#/login 照样能登录）。
+    "showAdminEntry": 1,
     "robotsText": "User-agent: *\nDisallow: /",
     "maxMultiFileCount": 20,
     "maxCollectionFiles": 100,

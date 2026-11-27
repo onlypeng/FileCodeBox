@@ -125,6 +125,8 @@ class UpdateConfigRequest(BaseModel):
     serverHost: Optional[str] = None
     serverPort: Optional[int] = None
     showAdminAddr: Optional[int] = None
+    # 首页底部是否显示「进入后台」图标入口（0/1）
+    showAdminEntry: Optional[int] = None
     robotsText: Optional[str] = None
     maxMultiFileCount: Optional[int] = None
     maxCollectionFiles: Optional[int] = None

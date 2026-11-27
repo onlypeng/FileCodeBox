@@ -20,7 +20,8 @@
 | `notify_title` / `notify_content` | string | `系统通知` / 欢迎信息 | 顶部公告标题与内容，支持 HTML |
 | `page_explain` | string | 法律声明 | 页面底部说明文字 |
 | `robotsText` | string | `User-agent: *\nDisallow: /` | robots.txt 内容 |
-| `showAdminAddr` | int | `0` | 首页是否显示管理入口（1=显示） |
+| `showAdminEntry` | int | `1` | 首页底部是否显示「进入后台」图标入口（1=显示）。只隐藏入口，不改变鉴权：直接访问 `/#/login` 仍可登录 |
+| `showAdminAddr` | int | `0` | 历史遗留字段，无实际读取点，保留仅为兼容旧配置；请改用 `showAdminEntry` |
 | `opacity` | float | `0.9` | 界面透明度（0~1） |
 | `background` | string | `""` | 自定义背景图 URL，空 = 默认背景 |
 | `themesSelect` / `themesChoices` | string / list | `themes/2024` / 两个内置主题 | 旧版主题选择；**dist 部署不参与**，仅作兼容保留 |

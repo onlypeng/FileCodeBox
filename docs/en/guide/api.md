@@ -77,6 +77,7 @@ services:
         "chunk_upload": true,
         "guest_upload": true,
         "admin_address_visible": false,
+        "admin_entry_visible": true,
         "expiration_modes": ["day", "hour", "minute", "forever", "count"],
         "collection": true,
         "room": true,

@@ -551,6 +551,7 @@ async def api_v1_config():
                     "chunk_upload": bool(getattr(settings, "enableChunk", 0)),
                     "guest_upload": bool(getattr(settings, "openUpload", 0)),
                     "admin_address_visible": bool(getattr(settings, "showAdminAddr", 0)),
+                    "admin_entry_visible": bool(getattr(settings, "showAdminEntry", 1)),
                     "expiration_modes": getattr(settings, "expireStyle", []),
                     "collection": True,
                     "room": True,
@@ -593,6 +594,10 @@ def _public_config_payload() -> dict:
         "notify_title": settings.notify_title,
         "notify_content": settings.notify_content,
         "show_admin_address": settings.showAdminAddr,
+        # 首页底部「进入后台」图标入口开关（1=显示/0=隐藏）。注意键名用驼峰
+        # 与其他公共配置保持一致 —— 同组的 show_admin_address 是历史遗留的蛇形
+        # 命名，前端 toPublicConfig 按 showAdminAddr 读，两边对不上，等于一直没生效。
+        "showAdminEntry": 1 if getattr(settings, "showAdminEntry", 1) else 0,
         "expiredRetentionStyle": getattr(settings, "expiredRetentionStyle", "day"),
         "expiredRetentionValue": getattr(settings, "expiredRetentionValue", 1),
         # 数量上限统一口径：前端与后端都以 maxSendFiles 为准。过去

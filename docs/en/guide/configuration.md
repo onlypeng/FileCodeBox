@@ -22,7 +22,8 @@ environment variables and restart.
 | `notify_title` / `notify_content` | string | `系统通知` / welcome text | Top banner title and body; HTML allowed |
 | `page_explain` | string | legal notice | Footer notice text |
 | `robotsText` | string | `User-agent: *\nDisallow: /` | robots.txt content |
-| `showAdminAddr` | int | `0` | Show the admin entry on the home page (1 = yes) |
+| `showAdminEntry` | int | `1` | Show the "Admin Panel" icon entry at the bottom of the home page (1 = yes). Hides the entry only — auth is unchanged, `/#/login` still works |
+| `showAdminAddr` | int | `0` | Legacy field with no reader; kept for compatibility only. Use `showAdminEntry` |
 | `opacity` | float | `0.9` | UI opacity (0–1) |
 | `background` | string | `""` | Custom background image URL; empty = default |
 | `themesSelect` / `themesChoices` | string / list | `themes/2024` / two built-in themes | Legacy theme picker; **not used by the dist build**, kept for compatibility |
