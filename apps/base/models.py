@@ -57,14 +57,17 @@ class FileCodes(models.Model):
     file_path = fields.CharField(max_length=255, null=True)
     size = fields.BigIntField(default=0)
     remark = fields.TextField(null=True)
-    expired_at = fields.DatetimeField(null=True)
+    # 过期清理任务按 expired_at 扫描，后台「即将过期」筛选也走这一列；
+    # 不加索引时数据量一上来就是全表扫（小站无感，几十万条后清理循环会明显变慢）。
+    expired_at = fields.DatetimeField(null=True, index=True)
     # 剩余取件次数。** >= 0 即次数模式**，此时 expired_at 为 NULL、无时间上限；
     # < 0 表示时间模式（day/hour/minute/forever），此时本字段不参与判定。
     expired_count = fields.IntField(default=0)
     used_count = fields.IntField(default=0)
     expire_style = fields.CharField(max_length=20, default="day")
     expire_value = fields.IntField(default=1)
-    created_at = fields.DatetimeField(auto_now_add=True)
+    # 后台分享列表默认按创建时间倒序分页，这一列是稳定的排序列，同样需要索引。
+    created_at = fields.DatetimeField(auto_now_add=True, index=True)
     # 内容 SHA-256，秒传与去重的判定键。注意它是"去重键"而不是"完整性证明"：
     # 相同哈希的多个取件码可能指向同一份物理文件，删除时必须先查引用。
     file_hash = fields.CharField(max_length=64, null=True)
@@ -121,6 +124,11 @@ class UploadChunk(models.Model):
     created_at = fields.DatetimeField(auto_now_add=True)
     # 合并完成标记：合并是异步/可重试的，靠它避免同一 upload_id 被重复合并
     completed = fields.BooleanField(default=False)
+
+    class Meta:
+        # 合并阶段固定按 upload_id 取出全部分片、再按 chunk_index 排序校验连续性。
+        # 单列 upload_id 索引只能定位到区间，排序仍要临时表；复合索引把两件事一次做完。
+        indexes = [("upload_id", "chunk_index")]
 
 
 class KeyValue(Model):
