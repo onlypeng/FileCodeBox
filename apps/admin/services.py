@@ -30,10 +30,12 @@ from core.config import _sync_ip_limits
 from core.file_dedup import delete_physical_files
 from core.audit import record
 from core.logger import logger
-from apps.base.models import FileCodes, KeyValue
+from apps.base.models import CollectionBox, CollectionFile, FileCodes, KeyValue, Room, RoomCachedFile, RoomMessage
+from apps.admin.view_presets import PresetSpec, ViewPresetStore
 from fastapi import HTTPException
 from tortoise.expressions import Q
-from core.utils import hash_password, is_password_hashed
+from tortoise.functions import Count
+from core.utils import get_now, hash_password, is_password_hashed, pagination
 
 
 # 「即将过期」的判定窗口。24 小时是运营视角的"今天要处理"：更短会让管理员
@@ -210,6 +212,230 @@ def _derive_health(is_expired: bool, is_multi_file: bool, has_file_name: bool,
     }
 
 
+# ===== 收件箱 / 房间的健康度 =====
+# 这两个列表与文件列表共用同一套「state / severity / reasons」模型（见 `_derive_health`），
+# 但判定依据不同：它们没有物理文件元数据，而有各自的码与容量。
+#
+# **筛选值刻意不含依赖计数的条件**（收件箱「满箱」、房间「空房间」）：
+# Tortoise 不支持 HAVING，在 Python 侧过滤会让 `total` 与实际结果不符（翻页出现空页、
+# 同一行出现在两页）。这类异常只进 `health_reasons` 供徽章显示，不参与筛选。
+COLLECTION_HEALTH_FILTERS = (
+    "expired",
+    "expires_soon",
+    "delivery_expired",
+    "retrieve_expired",
+    "permanent",
+    "danger",
+    "warning",
+    "attention",
+    "healthy",
+)
+
+ROOM_HEALTH_FILTERS = (
+    "expired",
+    "expires_soon",
+    "exhausting",
+    "permanent",
+    "danger",
+    "warning",
+    "attention",
+    "healthy",
+)
+
+
+def _collection_expired_q(now) -> Q:
+    """收件箱整箱过期 —— 口径与 `CollectionBox.is_expired()` 一致。
+
+    `expired_at` 为 NULL 时 SQL 里 `NULL < now` 恒为假，等价于「不过期」，
+    与模型方法里 `expired_at is None → False` 对齐，不需要额外判空。
+    """
+    return ~Q(expire_style="forever") & Q(expired_at__lt=now)
+
+
+def _collection_delivery_expired_q(now) -> Q:
+    """投递码是否已过期（过期后无法再往箱里投件）。"""
+    return ~Q(delivery_expire_style="forever") & Q(delivery_expired_at__lt=now)
+
+
+def _collection_retrieve_expired_q(now) -> Q:
+    """取件码是否已过期（过期后箱里已有文件取不走）。"""
+    return ~Q(retrieve_expire_style="forever") & Q(retrieve_expired_at__lt=now)
+
+
+def _collection_health_q(name: str, now) -> Q | None:
+    """收件箱健康度筛选 → SQL 条件；`all` / 未知值返回 None（不过滤）。"""
+    expired = _collection_expired_q(now)
+    expiring_soon = (
+        ~Q(expire_style="forever")
+        & Q(expired_at__gte=now)
+        & Q(expired_at__lt=now + HEALTH_SOON_WINDOW)
+    )
+    delivery_expired = _collection_delivery_expired_q(now)
+    retrieve_expired = _collection_retrieve_expired_q(now)
+    permanent = Q(expire_style="forever")
+
+    mapping = {
+        "expired": expired,
+        "expires_soon": expiring_soon,
+        "delivery_expired": delivery_expired,
+        "retrieve_expired": retrieve_expired,
+        "permanent": permanent,
+        "danger": expired,
+        "warning": expiring_soon | delivery_expired | retrieve_expired,
+        "attention": expired | expiring_soon | delivery_expired | retrieve_expired,
+        # 排除法与文件列表同理由：正向条件漏一项就会静默漏筛
+        "healthy": ~expired & ~expiring_soon & ~delivery_expired & ~retrieve_expired,
+    }
+    return mapping.get(name)
+
+
+def _room_expired_q(now) -> Q:
+    """房间过期 —— 口径与 `Room.is_expired()` 一致（次数模式看剩余次数）。"""
+    count_expired = Q(expire_style="count", expired_count__lte=0)
+    time_expired = ~Q(expire_style__in=["count", "forever"]) & Q(expired_at__lt=now)
+    return count_expired | time_expired
+
+
+def _room_health_q(name: str, now) -> Q | None:
+    """房间健康度筛选 → SQL 条件；`all` / 未知值返回 None（不过滤）。"""
+    expired = _room_expired_q(now)
+    expiring_soon = (
+        ~Q(expire_style__in=["count", "forever"])
+        & Q(expired_at__gte=now)
+        & Q(expired_at__lt=now + HEALTH_SOON_WINDOW)
+    )
+    exhausting = Q(expire_style="count", expired_count=1)
+    permanent = Q(expire_style="forever")
+    warning = expiring_soon | exhausting
+
+    mapping = {
+        "expired": expired,
+        "expires_soon": expiring_soon,
+        "exhausting": exhausting,
+        "permanent": permanent,
+        "danger": expired,
+        "warning": warning,
+        "attention": expired | warning,
+        "healthy": ~expired & ~warning,
+    }
+    return mapping.get(name)
+
+
+def _derive_collection_health(
+    is_expired: bool,
+    expire_style: str,
+    expired_at,
+    delivery_expired: bool,
+    retrieve_expired: bool,
+    file_count: int,
+    max_files: int,
+    created_at,
+    now,
+) -> dict:
+    """派生收件箱健康度：`(state, severity, reasons)`。
+
+    收件箱有三个**互相独立**的过期点（整箱 / 投递码 / 取件码），这是它比文件分享复杂
+    的地方：整箱还有效，投递码却可能已经过期（收不到新件），或者取件码过期（已有文件
+    取不走）。三者压成一个「有效/过期」会丢掉「到底哪一环坏了」，管理员也就不知道该
+    续哪个。
+
+    `full`（已满）依赖计数，只进 reasons 不进筛选（见模块内 `COLLECTION_HEALTH_FILTERS`
+    上面的说明）。
+    """
+    now_naive = _as_naive(now)
+    created = _as_naive(created_at)
+    expires = _as_naive(expired_at)
+    reasons: list[str] = []
+
+    if is_expired:
+        return {"state": "expired", "severity": "danger", "reasons": ["expired"]}
+
+    is_permanent = expire_style == "forever"
+    if is_permanent:
+        reasons.append("permanent")
+    elif expires is not None and now_naive is not None and expires < now_naive + HEALTH_SOON_WINDOW:
+        reasons.append("expires_soon")
+
+    if delivery_expired:
+        reasons.append("delivery_expired")
+    if retrieve_expired:
+        reasons.append("retrieve_expired")
+    if max_files > 0 and file_count >= max_files:
+        reasons.append("full")
+
+    # 建箱超过一天还一件没收到：可能是链接没发出去，也可能是垃圾箱，
+    # 都属于「该看一眼」而不是「出故障」，所以给 info 而不是 warning
+    old_enough = created is not None and now_naive is not None and created < now_naive - HEALTH_SOON_WINDOW
+    if file_count == 0 and old_enough and not is_permanent:
+        reasons.append("empty")
+
+    if any(r in reasons for r in ("expires_soon", "delivery_expired", "retrieve_expired", "full")):
+        severity = "warning"
+    elif "empty" in reasons:
+        severity = "info"
+    else:
+        severity = "success"
+
+    return {
+        "state": "permanent" if is_permanent else "active",
+        "severity": severity,
+        "reasons": reasons,
+    }
+
+
+def _derive_room_health(
+    is_expired: bool,
+    expire_style: str,
+    expired_at,
+    expired_count: int,
+    message_count: int,
+    cached_count: int,
+    created_at,
+    now,
+) -> dict:
+    """派生房间健康度：`(state, severity, reasons)`。
+
+    房间的「过期」有两种模式（时间点 / 剩余会话次数），所以「即将过期」也要分两种
+    说法：`expires_soon`（时间）与 `exhausting`（次数只剩 1）。用同一个词会误导——
+    管理员看到「即将过期」可能去延长时间，而实际该加的是次数。
+
+    `empty`（建了房间但从没用过）同样依赖计数，只进 reasons 不进筛选。
+    """
+    now_naive = _as_naive(now)
+    created = _as_naive(created_at)
+    expires = _as_naive(expired_at)
+    reasons: list[str] = []
+
+    if is_expired:
+        return {"state": "expired", "severity": "danger", "reasons": ["expired"]}
+
+    is_permanent = expire_style == "forever"
+    if is_permanent:
+        reasons.append("permanent")
+    elif expire_style == "count":
+        if expired_count == 1:
+            reasons.append("exhausting")
+    elif expires is not None and now_naive is not None and expires < now_naive + HEALTH_SOON_WINDOW:
+        reasons.append("expires_soon")
+
+    old_enough = created is not None and now_naive is not None and created < now_naive - HEALTH_SOON_WINDOW
+    if message_count == 0 and cached_count == 0 and old_enough and not is_permanent:
+        reasons.append("empty")
+
+    if reasons.count("exhausting") or "expires_soon" in reasons:
+        severity = "warning"
+    elif "empty" in reasons:
+        severity = "info"
+    else:
+        severity = "success"
+
+    return {
+        "state": "permanent" if is_permanent else "active",
+        "severity": severity,
+        "reasons": reasons,
+    }
+
+
 class FileService:
     """文件管理：后台列表与删除。
 
@@ -355,179 +581,34 @@ class FileService:
         return result, total
 
     # ===== 列表视图预设 =====
-    # 存 KeyValue 而不是建表：预设是"某个管理员的个人视图偏好"，量级永远在几十条
-    # 以内，为它加一张表 + 迁移 + 前端 CRUD 契约的成本远高于收益。
-    # 代价是没有类型约束，因此读取侧全部做了归一（见 _normalize_preset）。
-    VIEW_PRESETS_KEY = "admin_file_view_presets"
-    VIEW_PRESET_MAX = 20
-    VIEW_PRESET_NAME_MAX = 40
-    # 预设里允许保存的筛选项。**故意不含 page/size**：预设描述的是"看哪一批"，
-    # 不是"翻到第几页"——把页码存进去，套用时大概率落到一个空页上。
-    VIEW_PRESET_FILTER_KEYS = ("keyword", "status", "health", "sort_by", "sort_order")
+    # 读写机制在 `apps/admin/view_presets.py`（文件 / 收件箱 / 房间共用一套），
+    # 这里只负责绑定本列表的取值域。**故意不含 page/size**：预设描述的是
+    # "看哪一批"而不是"翻到第几页"，存了页码套用时大概率落到空页上。
+    VIEW_PRESET_SPEC = PresetSpec(
+        key="admin_file_view_presets",
+        audit_prefix="file",
+        label="文件",
+        statuses=("active", "expired"),
+        health_filters=HEALTH_FILTERS,
+        sort_fields=(
+            "created_at", "updated_at", "expired_at", "used_count", "file_count", "prefix",
+        ),
+    )
+
+    def _preset_store(self) -> ViewPresetStore:
+        # 每次新建：store 无状态，但跟着类属性走可以让 spec 的替换在测试里生效
+        return ViewPresetStore(self.VIEW_PRESET_SPEC)
 
     async def list_file_view_presets(self) -> dict:
-        presets = await self._load_view_presets()
-        return {"items": presets, "total": len(presets), "max": self.VIEW_PRESET_MAX}
+        return await self._preset_store().list_presets()
 
     async def save_file_view_preset(self, preset_id: str | None, name: str, filters: dict) -> dict:
-        """新建或更新一个预设（`preset_id` 为空即新建）。
-
-        副作用：写 KeyValue + 审计。名称重复时**更新同名的那个**而不是拒绝：
-        管理员的真实意图是"把当前筛选覆盖成这个名字"，报错只会逼他去先删。
-        """
-        presets = await self._load_view_presets()
-        clean_name = self._normalize_preset_name(name)
-        clean_filters = self._normalize_preset_filters(filters)
-        now = await self._preset_now()
-
-        target = None
-        if preset_id:
-            target = next((p for p in presets if p["id"] == preset_id), None)
-            if target is None:
-                raise HTTPException(status_code=404, detail="视图预设不存在")
-        else:
-            target = next((p for p in presets if p["name"] == clean_name), None)
-            if target is None and len(presets) >= self.VIEW_PRESET_MAX:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"最多保存 {self.VIEW_PRESET_MAX} 个视图预设，请先删除不用的",
-                )
-
-        if target is None:
-            target = {
-                "id": f"vp-{uuid.uuid4().hex[:10]}",
-                "name": clean_name,
-                "filters": clean_filters,
-                "created_at": now,
-                "updated_at": now,
-            }
-            presets.append(target)
-            action = "file_view_preset_create"
-        else:
-            # 改名撞上另一个已有预设：合并到被撞的那条，避免出现两个同名项
-            # （前端下拉只能显示名字，同名等于无法区分）。
-            duplicate = next(
-                (p for p in presets if p["name"] == clean_name and p["id"] != target["id"]),
-                None,
-            )
-            target["name"] = clean_name
-            target["filters"] = clean_filters
-            target["updated_at"] = now
-            if duplicate is not None:
-                presets = [p for p in presets if p["id"] != duplicate["id"]]
-            action = "file_view_preset_update"
-
-        await self._save_view_presets(presets)
-        await record(
-            action,
-            target_type="view_preset",
-            target_id=target["id"],
-            result="success",
-            # 只记预设名与筛选项，不写任何文件内容
-            detail=f"预设名称：{clean_name}；筛选：{clean_filters}",
-            actor="admin",
-        )
-        return target
+        """新建或更新一个预设（`preset_id` 为空即新建）。副作用：写 KeyValue + 审计。"""
+        return await self._preset_store().save(preset_id, name, filters)
 
     async def delete_file_view_preset(self, preset_id: str) -> dict:
-        presets = await self._load_view_presets()
-        target = next((p for p in presets if p["id"] == preset_id), None)
-        if target is None:
-            raise HTTPException(status_code=404, detail="视图预设不存在")
-        # 审计先写后删：删完就拿不到名字了（与删除文件同一原则）
-        await record(
-            "file_view_preset_delete",
-            target_type="view_preset",
-            target_id=preset_id,
-            result="success",
-            detail=f"预设名称：{target['name']}",
-            actor="admin",
-        )
-        remaining = [p for p in presets if p["id"] != preset_id]
-        await self._save_view_presets(remaining)
-        return {"id": preset_id, "total": len(remaining)}
+        return await self._preset_store().delete(preset_id)
 
-    async def _load_view_presets(self) -> list[dict]:
-        row = await KeyValue.filter(key=self.VIEW_PRESETS_KEY).first()
-        raw = row.value if row and isinstance(row.value, list) else []
-        presets = []
-        for item in raw:
-            normalized = self._normalize_preset(item)
-            if normalized is not None:
-                presets.append(normalized)
-        return presets
-
-    async def _save_view_presets(self, presets: list[dict]) -> None:
-        # 用 update_or_create 而不是 update：首次保存时记录还不存在，
-        # `filter().update()` 会静默影响 0 行（表现为"保存成功但刷新就没了"）。
-        await KeyValue.update_or_create(
-            key=self.VIEW_PRESETS_KEY, defaults={"value": presets}
-        )
-
-    @staticmethod
-    async def _preset_now() -> str:
-        from core.utils import get_now
-
-        return (await get_now()).isoformat(timespec="seconds")
-
-    def _normalize_preset(self, item) -> dict | None:
-        """把库里的历史/脏数据收敛成合法形状；认不出来的直接丢弃。
-
-        为什么要丢弃而不是抛错：预设是"锦上添花"的功能，一条坏数据不该让
-        整个列表接口 500、把管理员挡在文件管理之外。
-        """
-        if not isinstance(item, dict):
-            return None
-        name = str(item.get("name") or "").strip()[: self.VIEW_PRESET_NAME_MAX]
-        if not name:
-            return None
-        preset_id = str(item.get("id") or "").strip()
-        if not preset_id:
-            preset_id = f"vp-{uuid.uuid4().hex[:10]}"
-        filters = item.get("filters") if isinstance(item.get("filters"), dict) else {}
-        return {
-            "id": preset_id,
-            "name": name,
-            "filters": self._normalize_preset_filters(filters),
-            "created_at": str(item.get("created_at") or ""),
-            "updated_at": str(item.get("updated_at") or ""),
-        }
-
-    def _normalize_preset_name(self, name: str) -> str:
-        clean = str(name or "").strip()
-        if not clean:
-            raise HTTPException(status_code=400, detail="预设名称不能为空")
-        if len(clean) > self.VIEW_PRESET_NAME_MAX:
-            raise HTTPException(
-                status_code=400, detail=f"预设名称不能超过 {self.VIEW_PRESET_NAME_MAX} 个字符"
-            )
-        return clean
-
-    def _normalize_preset_filters(self, filters) -> dict:
-        """只保留已知键并做值域收敛。
-
-        `status` 与 `health` 的非法值直接清空（等价于"全部"），不抛错：
-        套用一个旧预设时，若某个枚举已经下线，用户期望的是"其余条件照常生效"，
-        而不是整条预设点不动。
-        """
-        raw = filters if isinstance(filters, dict) else {}
-        status_values = [
-            s for s in str(raw.get("status") or "").split(",") if s in ("active", "expired")
-        ]
-        health = str(raw.get("health") or "").strip().lower()
-        if health not in FileService.HEALTH_FILTERS:
-            health = ""
-        sort_by = str(raw.get("sort_by") or "created_at").strip().lower()
-        if sort_by not in ("created_at", "updated_at", "expired_at", "used_count", "file_count", "prefix"):
-            sort_by = "created_at"
-        sort_order = "asc" if str(raw.get("sort_order") or "").strip().lower() == "asc" else "desc"
-        return {
-            "keyword": str(raw.get("keyword") or "").strip()[:100],
-            "status": ",".join(status_values),
-            "health": health,
-            "sort_by": sort_by,
-            "sort_order": sort_order,
-        }
 
     async def health_summary(self) -> dict:
         """全站健康度汇总（后台顶部统计条用）。
@@ -600,6 +681,427 @@ class FileService:
                 summary["storage_issue_count"] += 1
             if "never_retrieved" in reasons:
                 summary["never_retrieved_count"] += 1
+        return summary
+
+
+class CollectionService:
+    """收件箱管理：后台列表、健康度汇总、列表视图预设。
+
+    ## 为什么独立成类而不塞进 FileService
+    两者的数据主体、健康度判定依据、可筛字段都不同：收件箱有**三个互相独立**的
+    过期点（整箱 / 投递码 / 取件码），文件有物理文件元数据。合并到一个方法里，
+    之后任何一处口径调整都得重读另一半无关逻辑，改错的概率大于省下的行数。
+    """
+
+    # 与 `apps/admin/views.collection_list` 的 status 参数取值一致
+    STATUS_FILTERS = ("active", "expired")
+
+    VIEW_PRESET_SPEC = PresetSpec(
+        key="admin_collection_view_presets",
+        audit_prefix="collection",
+        label="收件箱",
+        statuses=("active", "expired"),
+        health_filters=COLLECTION_HEALTH_FILTERS,
+        # 只留 created_at：列排序目前是前端对当前页做的本地排序，后端不执行，
+        # 把"文件数/取件次数"存进预设会让用户以为套用后就按那个排。
+        sort_fields=("created_at",),
+    )
+
+    def _preset_store(self) -> ViewPresetStore:
+        return ViewPresetStore(self.VIEW_PRESET_SPEC)
+
+    async def list_view_presets(self) -> dict:
+        return await self._preset_store().list_presets()
+
+    async def save_view_preset(self, preset_id: str | None, name: str, filters: dict) -> dict:
+        return await self._preset_store().save(preset_id, name, filters)
+
+    async def delete_view_preset(self, preset_id: str) -> dict:
+        return await self._preset_store().delete(preset_id)
+
+    async def list_collections(
+        self, page: int, size: int, keyword: str = "", status: str = "", health: str = ""
+    ) -> tuple[list[dict], int]:
+        """收件箱列表（分页 + 关键字 + 有效/过期 + 健康度）。
+
+        关键字同时匹配标题与三码：管理员往往只拿到用户报过来的其中一个码，
+        要求他先分辨是哪种码不现实。
+
+        `health` 非法值按"不过滤"处理（与文件列表一致）：前端发了个后端不认识的
+        枚举，不该把列表清空。
+        """
+        page, size, offset = pagination(page, size)
+        now = await get_now()
+        query = CollectionBox.all().order_by("-created_at")
+        if keyword:
+            query = query.filter(
+                Q(title__icontains=keyword)
+                | Q(collection_code__icontains=keyword)
+                | Q(delivery_code__icontains=keyword)
+                | Q(retrieve_code__icontains=keyword)
+            )
+
+        statuses = [s for s in status.split(",") if s in self.STATUS_FILTERS]
+        expired_q = _collection_expired_q(now)
+        if statuses and "active" not in statuses:
+            query = query.filter(expired_q)          # 仅 expired
+        elif statuses and "expired" not in statuses:
+            query = query.exclude(expired_q)         # 仅 active
+
+        health_q = _collection_health_q((health or "").strip().lower(), now)
+        if health_q is not None:
+            query = query.filter(health_q)
+
+        total = await query.count()
+        # annotate 聚合文件数，消除 N+1
+        boxes = await query.annotate(file_count=Count("files")).limit(size).offset(offset)
+
+        # 本页投递文件的取件次数一次性汇总，避免逐箱查询
+        box_ids = [b.id for b in boxes]
+        used_by_box: dict = {}
+        if box_ids:
+            cfiles = await CollectionFile.filter(collection_id__in=box_ids).prefetch_related("file_code")
+            for cf in cfiles:
+                if cf.file_code_id and cf.file_code:
+                    used_by_box[cf.collection_id] = (
+                        used_by_box.get(cf.collection_id, 0) + (cf.file_code.used_count or 0)
+                    )
+
+        result = []
+        for box in boxes:
+            file_count = box.file_count or 0
+            is_expired = await box.is_expired()
+            is_delivery_expired = await box.is_delivery_expired()
+            is_retrieve_expired = await box.is_retrieve_expired()
+            health_info = _derive_collection_health(
+                is_expired=is_expired,
+                expire_style=box.expire_style,
+                expired_at=box.expired_at,
+                delivery_expired=is_delivery_expired,
+                retrieve_expired=is_retrieve_expired,
+                file_count=file_count,
+                max_files=box.max_files or 0,
+                created_at=box.created_at,
+                now=now,
+            )
+            result.append({
+                "id": box.id,
+                "collection_code": box.collection_code,
+                "delivery_code": box.delivery_code,
+                "retrieve_code": box.retrieve_code,
+                "title": box.title,
+                "description": box.description,
+                # 详情页要展示"谁建的、从哪建的"——治理垃圾箱时这两个字段是唯一线索
+                "creator_name": box.creator_name or "",
+                "creator_ip": box.creator_ip or "",
+                "max_files": box.max_files,
+                "file_count": file_count,
+                "used_count": used_by_box.get(box.id, 0),
+                "delivery_count": box.delivery_count,
+                "delivery_used_count": box.delivery_used_count or 0,
+                "is_expired": is_expired,
+                "is_delivery_expired": is_delivery_expired,
+                "is_retrieve_expired": is_retrieve_expired,
+                "expire_style": box.expire_style,
+                "expire_value": box.expire_value,
+                "expired_at": box.expired_at.isoformat() if box.expired_at else None,
+                "delivery_expire_style": box.delivery_expire_style,
+                "delivery_expire_value": box.delivery_expire_value,
+                "delivery_expired_at": box.delivery_expired_at.isoformat() if box.delivery_expired_at else None,
+                "retrieve_expire_style": box.retrieve_expire_style,
+                "retrieve_expire_value": box.retrieve_expire_value,
+                "retrieve_expired_at": box.retrieve_expired_at.isoformat() if box.retrieve_expired_at else None,
+                "created_at": box.created_at.isoformat(),
+                # ===== 后端统一给出的状态/健康度口径（前端不再本地判定）=====
+                "status": "expired" if is_expired else "active",
+                "health_state": health_info["state"],
+                "health_severity": health_info["severity"],
+                "health_reasons": health_info["reasons"],
+            })
+
+        return result, total
+
+    async def health_summary(self) -> dict:
+        """全站收件箱健康度汇总（统计条用）。
+
+        与 `/collection/list` 分开的理由同文件汇总：翻页时汇总值不变，
+        放进列表接口等于每页重算一次全表。
+        """
+        now = await get_now()
+        rows = await CollectionBox.all().values(
+            "id", "expire_style", "expired_at",
+            "delivery_expire_style", "delivery_expired_at",
+            "retrieve_expire_style", "retrieve_expired_at",
+            "max_files", "created_at",
+        )
+        # 文件数一次分组聚合，不逐箱 COUNT
+        file_counts: dict = {}
+        for row in await CollectionFile.all().group_by("collection_id").annotate(cnt=Count("id")):
+            file_counts[row.collection_id] = row.cnt or 0
+
+        summary = {
+            "total": 0,
+            "active_count": 0,
+            "expired_count": 0,
+            "total_files": 0,
+            "health_attention_count": 0,
+            "health_danger_count": 0,
+            "health_warning_count": 0,
+            "health_info_count": 0,
+            "healthy_count": 0,
+            "permanent_count": 0,
+            "expiring_soon_count": 0,
+            "delivery_expired_count": 0,
+            "retrieve_expired_count": 0,
+            "full_count": 0,
+            "empty_count": 0,
+        }
+        now_naive = _as_naive(now)
+        for row in rows:
+            file_count = file_counts.get(row["id"], 0)
+            summary["total"] += 1
+            summary["total_files"] += file_count
+            is_expired = (
+                row["expire_style"] != "forever"
+                and row["expired_at"] is not None
+                and _as_naive(row["expired_at"]) < now_naive
+            )
+            is_delivery_expired = (
+                row["delivery_expire_style"] != "forever"
+                and row["delivery_expired_at"] is not None
+                and _as_naive(row["delivery_expired_at"]) < now_naive
+            )
+            is_retrieve_expired = (
+                row["retrieve_expire_style"] != "forever"
+                and row["retrieve_expired_at"] is not None
+                and _as_naive(row["retrieve_expired_at"]) < now_naive
+            )
+            info = _derive_collection_health(
+                is_expired=is_expired,
+                expire_style=row["expire_style"],
+                expired_at=row["expired_at"],
+                delivery_expired=is_delivery_expired,
+                retrieve_expired=is_retrieve_expired,
+                file_count=file_count,
+                max_files=row["max_files"] or 0,
+                created_at=row["created_at"],
+                now=now,
+            )
+            summary["expired_count" if is_expired else "active_count"] += 1
+            if info["state"] == "permanent":
+                summary["permanent_count"] += 1
+            severity = info["severity"]
+            if severity == "success":
+                summary["healthy_count"] += 1
+            elif severity == "warning":
+                summary["health_warning_count"] += 1
+                summary["health_attention_count"] += 1
+            elif severity == "danger":
+                summary["health_danger_count"] += 1
+                summary["health_attention_count"] += 1
+            elif severity == "info":
+                summary["health_info_count"] += 1
+            reasons = info["reasons"]
+            if "expires_soon" in reasons:
+                summary["expiring_soon_count"] += 1
+            if "delivery_expired" in reasons:
+                summary["delivery_expired_count"] += 1
+            if "retrieve_expired" in reasons:
+                summary["retrieve_expired_count"] += 1
+            if "full" in reasons:
+                summary["full_count"] += 1
+            if "empty" in reasons:
+                summary["empty_count"] += 1
+        return summary
+
+
+class RoomService:
+    """房间管理：后台列表、健康度汇总、列表视图预设。
+
+    `online_count` **不在本类计算**：它来自 WebSocket 连接表（`ws_manager`），
+    属于「运行时事实」而不是「库内事实」。放在这里会让 service 依赖全局连接状态，
+    测试里起一个不连 WS 的实例就永远为 0。由视图层补齐。
+    """
+
+    STATUS_FILTERS = ("active", "expired")
+
+    VIEW_PRESET_SPEC = PresetSpec(
+        key="admin_room_view_presets",
+        audit_prefix="room",
+        label="房间",
+        statuses=("active", "expired"),
+        health_filters=ROOM_HEALTH_FILTERS,
+        sort_fields=("created_at",),
+    )
+
+    def _preset_store(self) -> ViewPresetStore:
+        return ViewPresetStore(self.VIEW_PRESET_SPEC)
+
+    async def list_view_presets(self) -> dict:
+        return await self._preset_store().list_presets()
+
+    async def save_view_preset(self, preset_id: str | None, name: str, filters: dict) -> dict:
+        return await self._preset_store().save(preset_id, name, filters)
+
+    async def delete_view_preset(self, preset_id: str) -> dict:
+        return await self._preset_store().delete(preset_id)
+
+    async def list_rooms(
+        self, page: int, size: int, keyword: str = "", status: str = "", health: str = ""
+    ) -> tuple[list[dict], int]:
+        """房间列表（分页 + 关键字 + 有效/过期 + 健康度）。"""
+        page, size, offset = pagination(page, size)
+        keyword = keyword.strip()
+        now = await get_now()
+        query = Room.all().order_by("-created_at")
+        if keyword:
+            query = query.filter(
+                Q(room_code__icontains=keyword) | Q(title__icontains=keyword)
+            )
+
+        statuses = [s for s in status.split(",") if s in self.STATUS_FILTERS]
+        expired_q = _room_expired_q(now)
+        if statuses and "active" not in statuses:
+            query = query.filter(expired_q)
+        elif statuses and "expired" not in statuses:
+            query = query.exclude(expired_q)
+
+        health_q = _room_health_q((health or "").strip().lower(), now)
+        if health_q is not None:
+            query = query.filter(health_q)
+
+        total = await query.count()
+        rooms = await query.limit(size).offset(offset)
+
+        # 本页房间的消息数/缓存数一次性聚合（一页 10 条原本要 20 次 COUNT）
+        room_codes = [r.room_code for r in rooms]
+        message_counts: dict = {}
+        cached_counts: dict = {}
+        if room_codes:
+            for row in await RoomMessage.filter(room_code__in=room_codes).group_by("room_code").annotate(cnt=Count("id")):
+                message_counts[row.room_code] = row.cnt or 0
+            for row in await RoomCachedFile.filter(room_code__in=room_codes).group_by("room_code").annotate(cnt=Count("id")):
+                cached_counts[row.room_code] = row.cnt or 0
+
+        result = []
+        for room in rooms:
+            message_count = message_counts.get(room.room_code, 0)
+            cached_count = cached_counts.get(room.room_code, 0)
+            is_expired = await room.is_expired()
+            health_info = _derive_room_health(
+                is_expired=is_expired,
+                expire_style=room.expire_style,
+                expired_at=room.expired_at,
+                expired_count=room.expired_count,
+                message_count=message_count,
+                cached_count=cached_count,
+                created_at=room.created_at,
+                now=now,
+            )
+            result.append({
+                "id": room.id,
+                "room_code": room.room_code,
+                "title": room.title,
+                "mode": room.mode,
+                "creator_ip": room.creator_ip or "",
+                "max_members": room.max_members,
+                "is_expired": is_expired,
+                "expire_style": room.expire_style,
+                "expire_value": room.expire_value,
+                "expired_at": room.expired_at.isoformat() if room.expired_at else None,
+                "expired_count": room.expired_count,
+                "created_at": room.created_at.isoformat() if room.created_at else None,
+                "save_messages": bool(room.save_messages),
+                "cache_enabled": bool(room.cache_enabled),
+                "message_count": message_count,
+                "cached_count": cached_count,
+                # ===== 后端统一给出的状态/健康度口径 =====
+                "status": "expired" if is_expired else "active",
+                "health_state": health_info["state"],
+                "health_severity": health_info["severity"],
+                "health_reasons": health_info["reasons"],
+            })
+
+        return result, total
+
+    async def health_summary(self) -> dict:
+        """全站房间健康度汇总（统计条用）。"""
+        now = await get_now()
+        rows = await Room.all().values(
+            "id", "room_code", "expire_style", "expired_at", "expired_count", "created_at"
+        )
+        message_counts: dict = {}
+        for row in await RoomMessage.all().group_by("room_code").annotate(cnt=Count("id")):
+            message_counts[row.room_code] = row.cnt or 0
+        cached_counts: dict = {}
+        for row in await RoomCachedFile.all().group_by("room_code").annotate(cnt=Count("id")):
+            cached_counts[row.room_code] = row.cnt or 0
+
+        summary = {
+            "total": 0,
+            "active_count": 0,
+            "expired_count": 0,
+            "total_messages": 0,
+            "total_cached": 0,
+            "persisting_count": 0,
+            "health_attention_count": 0,
+            "health_danger_count": 0,
+            "health_warning_count": 0,
+            "health_info_count": 0,
+            "healthy_count": 0,
+            "permanent_count": 0,
+            "expiring_soon_count": 0,
+            "exhausting_count": 0,
+            "empty_count": 0,
+        }
+        now_naive = _as_naive(now)
+        for row in rows:
+            code = row["room_code"]
+            message_count = message_counts.get(code, 0)
+            cached_count = cached_counts.get(code, 0)
+            summary["total"] += 1
+            summary["total_messages"] += message_count
+            summary["total_cached"] += cached_count
+            if row["expire_style"] == "count":
+                is_expired = (row["expired_count"] or 0) <= 0
+            elif row["expire_style"] == "forever":
+                is_expired = False
+            else:
+                is_expired = row["expired_at"] is not None and _as_naive(row["expired_at"]) < now_naive
+
+            info = _derive_room_health(
+                is_expired=is_expired,
+                expire_style=row["expire_style"],
+                expired_at=row["expired_at"],
+                expired_count=row["expired_count"] or 0,
+                message_count=message_count,
+                cached_count=cached_count,
+                created_at=row["created_at"],
+                now=now,
+            )
+            summary["expired_count" if is_expired else "active_count"] += 1
+            if message_count or cached_count:
+                summary["persisting_count"] += 1
+            if info["state"] == "permanent":
+                summary["permanent_count"] += 1
+            severity = info["severity"]
+            if severity == "success":
+                summary["healthy_count"] += 1
+            elif severity == "warning":
+                summary["health_warning_count"] += 1
+                summary["health_attention_count"] += 1
+            elif severity == "danger":
+                summary["health_danger_count"] += 1
+                summary["health_attention_count"] += 1
+            elif severity == "info":
+                summary["health_info_count"] += 1
+            reasons = info["reasons"]
+            if "expires_soon" in reasons:
+                summary["expiring_soon_count"] += 1
+            if "exhausting" in reasons:
+                summary["exhausting_count"] += 1
+            if "empty" in reasons:
+                summary["empty_count"] += 1
         return summary
 
 

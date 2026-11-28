@@ -247,12 +247,20 @@ curl -X POST "http://localhost:12345/share/file/" -F "remark=要分享的文本�
 | `PATCH` | `/admin/file/{file_id}/expire` | 修改有效期 |
 | `POST` | `/admin/file/extend` | 续期 |
 | `DELETE` | `/admin/file/delete` | 删除文件 |
-| `GET` | `/admin/collection/list` | 收件箱列表 |
+| `GET` | `/admin/collection/list` | 收件箱列表（`status` / `health` 筛选；每条带 `status` 与 `health_state/severity/reasons`，以及创建者与投递次数） |
+| `GET` | `/admin/collection/summary` | 收件箱健康度汇总（全站口径，统计条用） |
+| `GET` | `/admin/collection/view-presets` | 列出收件箱视图预设 |
+| `PATCH` | `/admin/collection/view-presets` | 新建/更新收件箱视图预设（`id` 为空=新建） |
+| `DELETE` | `/admin/collection/view-presets` | 删除收件箱视图预设（id 走请求体） |
 | `GET` | `/admin/collection/{id}/files` | 收件箱投件列表 |
 | `DELETE` | `/admin/collection/{id}` | 删除收件箱 |
 | `PATCH` | `/admin/collection/{id}/expire` | 修改收件箱有效期 |
 | `POST` | `/admin/collection/{id}/extend` | 收件箱续期 |
-| `GET` | `/admin/room/list` | 房间列表 |
+| `GET` | `/admin/room/list` | 房间列表（`status` / `health` 筛选；每条带 `status`、`health_state/severity/reasons`、`mode` 与创建者 IP） |
+| `GET` | `/admin/room/summary` | 房间健康度汇总（全站口径，统计条用） |
+| `GET` | `/admin/room/view-presets` | 列出房间视图预设 |
+| `PATCH` | `/admin/room/view-presets` | 新建/更新房间视图预设（`id` 为空=新建） |
+| `DELETE` | `/admin/room/view-presets` | 删除房间视图预设（id 走请求体） |
 | `GET` | `/admin/room/{id}/files` | 房间缓存文件 |
 | `DELETE` | `/admin/room/{id}` | 删除房间（跨实例踢人） |
 | `DELETE` | `/admin/room/cache-file/{file_id}` | 删除房间缓存文件 |

@@ -253,12 +253,20 @@ See the multi-instance part of [Getting Started](/en/guide/getting-started).
 | `PATCH` | `/admin/file/{file_id}/expire` | Change expiry |
 | `POST` | `/admin/file/extend` | Extend |
 | `DELETE` | `/admin/file/delete` | Delete file |
-| `GET` | `/admin/collection/list` | Inbox list |
+| `GET` | `/admin/collection/list` | Inbox list (`status` / `health` filters; each row carries `status`, `health_state/severity/reasons`, creator info and delivery counts) |
+| `GET` | `/admin/collection/summary` | Inbox health summary (site-wide, for the dashboard strip) |
+| `GET` | `/admin/collection/view-presets` | List saved inbox views |
+| `PATCH` | `/admin/collection/view-presets` | Create/update a saved inbox view (`id` empty = create) |
+| `DELETE` | `/admin/collection/view-presets` | Delete a saved inbox view (id in body) |
 | `GET` | `/admin/collection/{id}/files` | Submissions in an inbox |
 | `DELETE` | `/admin/collection/{id}` | Delete inbox |
 | `PATCH` | `/admin/collection/{id}/expire` | Change inbox expiry |
 | `POST` | `/admin/collection/{id}/extend` | Extend inbox |
-| `GET` | `/admin/room/list` | Room list |
+| `GET` | `/admin/room/list` | Room list (`status` / `health` filters; each row carries `status`, `health_state/severity/reasons`, `mode` and creator IP) |
+| `GET` | `/admin/room/summary` | Room health summary (site-wide, for the dashboard strip) |
+| `GET` | `/admin/room/view-presets` | List saved room views |
+| `PATCH` | `/admin/room/view-presets` | Create/update a saved room view (`id` empty = create) |
+| `DELETE` | `/admin/room/view-presets` | Delete a saved room view (id in body) |
 | `GET` | `/admin/room/{id}/files` | Cached files in a room |
 | `DELETE` | `/admin/room/{id}` | Delete room (kicks users across instances) |
 | `DELETE` | `/admin/room/cache-file/{file_id}` | Delete a cached file |

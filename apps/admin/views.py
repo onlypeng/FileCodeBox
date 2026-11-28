@@ -37,7 +37,7 @@ import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 import json as _json
-from apps.admin.services import FileService, ConfigService
+from apps.admin.services import CollectionService, ConfigService, FileService, RoomService
 from apps.admin.dependencies import (
     admin_required,
     get_file_service,
@@ -868,82 +868,66 @@ async def collection_list(
     size: int = 10,
     keyword: str = "",
     status: str = "",
+    health: str = "",
 ):
-    """收件箱列表（分页 + 关键字 + 有效/过期筛选）。
+    """收件箱列表（分页 + 关键字 + 有效/过期 + 健康度筛选）。
 
     权限：管理员。副作用：无（只读）。
     关键字同时匹配标题与三码之一：管理员往往只拿到用户报过来的其中一个码，
     要求他先分辨是哪种码不现实。
 
-    注意整箱的"已过期"判定与三码各自过期是**两件事**，
-    返回的 `is_expired` / `is_delivery_expired` / `is_retrieve_expired`
-    三者独立，前端需分别展示。
+    注意整箱的"已过期"与三码各自过期是**两件事**，返回的
+    `is_expired` / `is_delivery_expired` / `is_retrieve_expired` 三者独立；
+    另给出 `health_state/severity/reasons`，把三者归并成可筛选、可解释的结论
+    （取值见 `services.COLLECTION_HEALTH_FILTERS`，非法值按"不过滤"处理）。
     """
-    page, size, offset = pagination(page, size)
-    now = await get_now()
-    query = CollectionBox.all().order_by("-created_at")
-    if keyword:
-        query = query.filter(Q(title__icontains=keyword) | Q(collection_code__icontains=keyword) | Q(delivery_code__icontains=keyword) | Q(retrieve_code__icontains=keyword))
-    # 状态筛选（多选，逗号分隔；整箱过期判定：forever 永不过期；expired_at 早于现在）
-    statuses = [s for s in status.split(",") if s in ("active", "expired")]
-    if statuses and "active" not in statuses:
-        query = query.filter(~Q(expire_style="forever") & Q(expired_at__lt=now))   # 仅 expired
-    elif statuses and "expired" not in statuses:
-        query = query.exclude(~Q(expire_style="forever") & Q(expired_at__lt=now))  # 仅 active
-    # active+expired 或空 → 不过滤（全部）
+    page, size, _ = pagination(page, size)
+    items, total = await CollectionService().list_collections(
+        page, size, keyword, status, health
+    )
+    return APIResponse(
+        detail={
+            "page": page,
+            "size": size,
+            "data": items,
+            "total": total,
+        }
+    )
 
-    total = await query.count()
-    # 使用 annotate 聚合文件数，消除 N+1 查询
-    boxes = await query.annotate(file_count=Count("files")).limit(size).offset(offset)
 
-    # 批量获取本页收件箱的全部投递文件（按 collection_id 分组求和取件次数），避免逐箱查询
-    box_ids = [b.id for b in boxes]
-    used_by_box: dict = {}
-    if box_ids:
-        cfiles = await CollectionFile.filter(collection_id__in=box_ids).prefetch_related("file_code")
-        for cf in cfiles:
-            if cf.file_code_id and cf.file_code:
-                used_by_box[cf.collection_id] = used_by_box.get(cf.collection_id, 0) + (cf.file_code.used_count or 0)
+@admin_api.get("/collection/summary")
+async def collection_summary():
+    """收件箱健康度汇总（后台统计条）。
 
-    result = []
-    for box in boxes:
-        file_count = box.file_count or 0
-        # 收件箱取件次数 = 各投递文件（关联 FileCode）的取件次数总和
-        box_used = used_by_box.get(box.id, 0)
-        is_expired = await box.is_expired()
-        is_delivery_expired = await box.is_delivery_expired()
-        is_retrieve_expired = await box.is_retrieve_expired()
-        result.append({
-            "id": box.id,
-            "collection_code": box.collection_code,
-            "delivery_code": box.delivery_code,
-            "retrieve_code": box.retrieve_code,
-            "title": box.title,
-            "description": box.description,
-            "max_files": box.max_files,
-            "file_count": file_count,
-            "used_count": box_used,
-            "is_expired": is_expired,
-            "is_delivery_expired": is_delivery_expired,
-            "is_retrieve_expired": is_retrieve_expired,
-            "expire_style": box.expire_style,
-            "expire_value": box.expire_value,
-            "expired_at": box.expired_at.isoformat() if box.expired_at else None,
-            "delivery_expire_style": box.delivery_expire_style,
-            "delivery_expire_value": box.delivery_expire_value,
-            "delivery_expired_at": box.delivery_expired_at.isoformat() if box.delivery_expired_at else None,
-            "retrieve_expire_style": box.retrieve_expire_style,
-            "retrieve_expire_value": box.retrieve_expire_value,
-            "retrieve_expired_at": box.retrieve_expired_at.isoformat() if box.retrieve_expired_at else None,
-            "created_at": box.created_at.isoformat(),
-        })
+    权限：管理员。副作用：无（只读）。
+    与 `/collection/list` 分开：汇总要遍历全表，放进列表接口等于每翻一页重算一遍。
+    """
+    return APIResponse(detail=await CollectionService().health_summary())
 
-    return APIResponse(detail={
-        "page": page,
-        "size": size,
-        "data": result,
-        "total": total,
-    })
+
+@admin_api.get("/collection/view-presets")
+async def collection_view_presets_list():
+    """列出收件箱的列表视图预设。
+
+    权限：管理员。副作用：无（只读）。
+    存 `KeyValue(key="admin_collection_view_presets")`，与文件预设**互相独立**：
+    两者的筛选项取值域不同（收件箱有投递码/取件码两种过期），混在一起套用会互相污染。
+    """
+    return APIResponse(detail=await CollectionService().list_view_presets())
+
+
+@admin_api.patch("/collection/view-presets")
+async def collection_view_presets_save(data: FileViewPresetData):
+    """新建/更新收件箱视图预设（`id` 为空 = 新建）。权限：管理员。副作用：写 KeyValue + 审计。"""
+    return APIResponse(
+        detail=await CollectionService().save_view_preset(data.id, data.name, data.filters or {})
+    )
+
+
+@admin_api.delete("/collection/view-presets")
+async def collection_view_presets_delete(data: FileViewPresetDeleteData):
+    """删除收件箱视图预设。权限：管理员。副作用：写 KeyValue + 审计（先写后删）。"""
+    return APIResponse(detail=await CollectionService().delete_view_preset(data.id))
 
 
 @admin_api.get("/collection/{collection_id}/files")
@@ -1012,73 +996,61 @@ async def room_list(
     size: int = 10,
     keyword: str = "",
     status: str = "",
+    health: str = "",
 ):
     """房间管理列表（聊天/传输/直连合并，按创建时间倒序）。
 
     权限：管理员。副作用：无（只读）。
+
     `online_count` 来自**本进程**的 WebSocket 连接表：多实例部署且未配
     `redisUrl` 时，这个数字只反映当前实例上的成员，不是全站在线人数
-    （整站的口径见概览 `onlineRooms`，它按房间去重统计）。
+    （整站口径见概览 `onlineRooms`，它按房间去重统计）。它属于运行时事实，
+    因此不在 `RoomService` 里算，由这里补齐。
+
+    `health` 取值见 `services.ROOM_HEALTH_FILTERS`；非法值按"不过滤"处理。
     """
-    page, size, offset = pagination(page, size)
-    keyword = keyword.strip()
-    query = Room.all().order_by("-created_at")
-    if keyword:
-        query = query.filter(
-            Q(room_code__icontains=keyword) | Q(title__icontains=keyword)
-        )
-    # 状态筛选（多选，逗号分隔）：count 模式按剩余次数（expired_count <= 0）；否则按过期时间（forever/未设永不过期）
-    statuses = [s for s in status.split(",") if s in ("active", "expired")]
-    if statuses:
-        now = await get_now()
-        count_expired = Q(expire_style="count", expired_count__lte=0)
-        time_expired = ~Q(expire_style__in=["count", "forever"]) & Q(expired_at__lt=now)
-        expired_q = count_expired | time_expired
-        if "active" not in statuses:
-            query = query.filter(expired_q)          # 仅 expired
-        elif "expired" not in statuses:
-            query = query.exclude(expired_q)         # 仅 active
-        # active+expired → 不过滤（全部）
+    page, size, _ = pagination(page, size)
+    items, total = await RoomService().list_rooms(page, size, keyword, status, health)
+    for item in items:
+        item["online_count"] = ws_manager.room_size(item["room_code"])
+    return APIResponse(
+        detail={
+            "page": page,
+            "size": size,
+            "data": items,
+            "total": total,
+        }
+    )
 
-    total = await query.count()
-    rooms = await query.limit(size).offset(offset)
 
-    # 本页房间的消息数/缓存数一次性聚合，避免逐房间两次 COUNT（一页 10 条原本要 20 次查询）
-    room_codes = [r.room_code for r in rooms]
-    message_counts: dict = {}
-    cached_counts: dict = {}
-    if room_codes:
-        for row in await RoomMessage.filter(room_code__in=room_codes).group_by("room_code").annotate(cnt=Count("id")):
-            message_counts[row.room_code] = row.cnt or 0
-        for row in await RoomCachedFile.filter(room_code__in=room_codes).group_by("room_code").annotate(cnt=Count("id")):
-            cached_counts[row.room_code] = row.cnt or 0
+@admin_api.get("/room/summary")
+async def room_summary():
+    """房间健康度汇总（后台统计条）。
 
-    result = []
-    for room in rooms:
-        result.append({
-            "id": room.id,
-            "room_code": room.room_code,
-            "title": room.title,
-            "max_members": room.max_members,
-            "online_count": ws_manager.room_size(room.room_code),
-            "is_expired": await room.is_expired(),
-            "expire_style": room.expire_style,
-            "expire_value": room.expire_value,
-            "expired_at": room.expired_at.isoformat() if room.expired_at else None,
-            "created_at": room.created_at.isoformat() if room.created_at else None,
-            # 后加功能信息：保存消息 / 文件缓存（含各自记录量，供后台展示）
-            "save_messages": bool(room.save_messages),
-            "cache_enabled": bool(room.cache_enabled),
-            "message_count": message_counts.get(room.room_code, 0),
-            "cached_count": cached_counts.get(room.room_code, 0),
-        })
+    权限：管理员。副作用：无（只读）。
+    不含在线人数：那是运行时事实，且按房间去重统计的口径在概览接口里。
+    """
+    return APIResponse(detail=await RoomService().health_summary())
 
-    return APIResponse(detail={
-        "page": page,
-        "size": size,
-        "data": result,
-        "total": total,
-    })
+
+@admin_api.get("/room/view-presets")
+async def room_view_presets_list():
+    """列出房间的列表视图预设。权限：管理员。副作用：无（只读）。"""
+    return APIResponse(detail=await RoomService().list_view_presets())
+
+
+@admin_api.patch("/room/view-presets")
+async def room_view_presets_save(data: FileViewPresetData):
+    """新建/更新房间视图预设（`id` 为空 = 新建）。权限：管理员。副作用：写 KeyValue + 审计。"""
+    return APIResponse(
+        detail=await RoomService().save_view_preset(data.id, data.name, data.filters or {})
+    )
+
+
+@admin_api.delete("/room/view-presets")
+async def room_view_presets_delete(data: FileViewPresetDeleteData):
+    """删除房间视图预设。权限：管理员。副作用：写 KeyValue + 审计（先写后删）。"""
+    return APIResponse(detail=await RoomService().delete_view_preset(data.id))
 
 
 @admin_api.delete("/room/{room_id}")
