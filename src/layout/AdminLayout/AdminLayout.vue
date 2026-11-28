@@ -81,8 +81,9 @@
       </div>
     </aside>
 
-    <!-- Main Content -->
-    <div class="flex-1 flex flex-col h-full">
+    <!-- Main Content：flex 子项默认 min-width:auto，遇到超宽的密集表格（统一管理 12 列）
+         会把整页顶宽，导致工具栏右侧被挤出视口。min-w-0 允许它收缩，横向滚动交回表格容器。 -->
+    <div class="flex-1 min-w-0 flex flex-col h-full">
       <!-- Header -->
       <header
         class="shadow-md border-b transition-colors duration-300 h-16"

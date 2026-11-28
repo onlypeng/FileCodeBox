@@ -65,28 +65,37 @@
         :placeholder="t('admin.unifiedManage.filterStatus')"
         @update:model-value="statusFilterSel = $event as string[]"
       />
-      <!-- 健康度筛选（单选；与状态筛选是「与」关系，可叠加） -->
+      <!-- 健康度筛选（单选；与状态筛选是「与」关系，可叠加）。
+           三个列表共用位置但取值域不同：文件有存储异常，收件箱有投递/取件码过期，
+           房间有次数耗尽，所以选项按当前 tab 切换 -->
       <ThemeDropdown
-        v-if="activeTab === 'files'"
+        v-if="activeTab !== 'audit'"
         data-test="health-filter"
-        :options="healthFilterOptions"
-        :model-value="healthFilterSel"
+        :options="
+          activeTab === 'collections'
+            ? collectionHealthFilterOptions
+            : activeTab === 'rooms'
+              ? roomHealthFilterOptions
+              : healthFilterOptions
+        "
+        :model-value="currentHealthSel"
         width="w-32"
         :placeholder="t('admin.unifiedManage.filterHealth')"
-        @update:model-value="onHealthFilterChange($event as string)"
+        @update:model-value="onHealthFilterChangeByTab($event as string)"
       />
-      <!-- 视图预设：选中即套用该组筛选（含关键字/状态/健康度/排序） -->
+      <!-- 视图预设：选中即套用该组筛选（含关键字/状态/健康度/排序），三个 tab 各一份 -->
       <ThemeDropdown
-        v-if="activeTab === 'files'"
+        v-if="activeTab !== 'audit'"
         data-test="preset-filter"
         :options="presetOptions"
-        :model-value="presetSelectedId"
+        :model-value="currentPresetSelectedId"
         width="w-36"
         :placeholder="t('admin.unifiedManage.viewPreset')"
         @update:model-value="applyPreset($event as string)"
       />
       <button
-        v-if="activeTab === 'files'"
+        v-if="activeTab !== 'audit'"
+        data-test="save-preset"
         @click="openPresetForm"
         class="px-3 py-2.5 rounded-lg border transition-colors text-sm"
         :class="[isDarkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-100']"
@@ -95,7 +104,7 @@
         {{ t('admin.unifiedManage.savePreset') }}
       </button>
       <button
-        v-if="activeTab === 'files' && presetSelectedId"
+        v-if="activeTab !== 'audit' && currentPresetSelectedId"
         @click="removePreset"
         class="px-2 py-2.5 rounded-lg text-sm text-red-500 hover:text-red-700"
         :title="t('admin.unifiedManage.deletePreset')"
@@ -109,7 +118,7 @@
 
     <!-- 保存视图预设的内联表单（不用弹窗：只有名字一个字段，弹层反而是负担） -->
     <div
-      v-if="activeTab === 'files' && presetFormOpen"
+      v-if="activeTab !== 'audit' && presetFormOpen"
       class="mb-3 flex items-center gap-2"
     >
       <input
@@ -143,10 +152,46 @@
       <span class="opacity-70">{{ t('admin.unifiedManage.statsTotalSize') }}（{{ t('admin.unifiedManage.thisPage') }}）：<b :class="[primaryTextClass]">{{ formatFileSize(fileTotalSize) }}</b></span>
       <span class="opacity-70">{{ t('admin.unifiedManage.statsRetrievals') }}（{{ t('admin.unifiedManage.thisPage') }}）：<b :class="[primaryTextClass]">{{ fileTotalUsed }}</b></span>
     </div>
+    <!-- 收件箱统计条：全站口径（/admin/collection/summary），"本页"才按当前页算 -->
+    <div v-else-if="activeTab === 'collections'" class="mb-3 flex items-center gap-4 flex-wrap text-sm" :class="[mutedTextColor]">
+      <span>{{ t('admin.unifiedManage.statsTotalCollections') }}：<b :class="[primaryTextClass]">{{ collectionSummary.total }}</b></span>
+      <span>{{ t('admin.unifiedManage.statusActive') }}：<b :class="[primaryTextClass]">{{ collectionSummary.active_count }}</b></span>
+      <span>{{ t('admin.unifiedManage.statusExpired') }}：<b :class="[primaryTextClass]">{{ collectionSummary.expired_count }}</b></span>
+      <button
+        @click="onCollectionHealthChange('attention')"
+        class="underline decoration-dotted underline-offset-2 hover:text-amber-500 transition-colors"
+        :title="t('admin.unifiedManage.healthAttentionHint')"
+      >{{ t('admin.unifiedManage.healthAttention') }}：<b :class="[primaryTextClass]">{{ collectionSummary.health_attention_count }}</b></button>
+      <span v-if="collectionSummary.expiring_soon_count > 0" :class="[isDarkMode ? 'text-amber-400' : 'text-amber-600']">
+        {{ t('admin.unifiedManage.healthExpiringSoon') }}：{{ collectionSummary.expiring_soon_count }}
+      </span>
+      <span v-if="collectionSummary.delivery_expired_count > 0" :class="[isDarkMode ? 'text-amber-400' : 'text-amber-600']">
+        {{ t('admin.unifiedManage.healthDeliveryExpired') }}：{{ collectionSummary.delivery_expired_count }}
+      </span>
+      <span v-if="collectionSummary.retrieve_expired_count > 0" :class="[isDarkMode ? 'text-amber-400' : 'text-amber-600']">
+        {{ t('admin.unifiedManage.healthRetrieveExpired') }}：{{ collectionSummary.retrieve_expired_count }}
+      </span>
+      <span class="opacity-70">{{ t('admin.unifiedManage.statsFiles') }}：<b :class="[primaryTextClass]">{{ collectionSummary.total_files }}</b></span>
+    </div>
+    <!-- 房间统计条：全站口径（/admin/room/summary）；在线人数只能按本页算 -->
     <div v-else-if="activeTab === 'rooms'" class="mb-3 flex items-center gap-4 flex-wrap text-sm" :class="[mutedTextColor]">
-      <span>{{ t('admin.unifiedManage.statsOnline') }}：<b :class="[primaryTextClass]">{{ roomTotalOnline }}</b></span>
-      <span>{{ t('admin.unifiedManage.statusActive') }}：<b :class="[primaryTextClass]">{{ roomActiveCount }}</b></span>
-      <span>{{ t('admin.unifiedManage.statusExpired') }}：<b :class="[primaryTextClass]">{{ roomExpiredCount }}</b></span>
+      <span>{{ t('admin.unifiedManage.statsTotalRooms') }}：<b :class="[primaryTextClass]">{{ roomSummary.total }}</b></span>
+      <span>{{ t('admin.unifiedManage.statusActive') }}：<b :class="[primaryTextClass]">{{ roomSummary.active_count }}</b></span>
+      <span>{{ t('admin.unifiedManage.statusExpired') }}：<b :class="[primaryTextClass]">{{ roomSummary.expired_count }}</b></span>
+      <button
+        @click="onRoomHealthChange('attention')"
+        class="underline decoration-dotted underline-offset-2 hover:text-amber-500 transition-colors"
+        :title="t('admin.unifiedManage.healthAttentionHint')"
+      >{{ t('admin.unifiedManage.healthAttention') }}：<b :class="[primaryTextClass]">{{ roomSummary.health_attention_count }}</b></button>
+      <span v-if="roomSummary.expiring_soon_count > 0" :class="[isDarkMode ? 'text-amber-400' : 'text-amber-600']">
+        {{ t('admin.unifiedManage.healthExpiringSoon') }}：{{ roomSummary.expiring_soon_count }}
+      </span>
+      <span v-if="roomSummary.exhausting_count > 0" :class="[isDarkMode ? 'text-amber-400' : 'text-amber-600']">
+        {{ t('admin.unifiedManage.healthExhausting') }}：{{ roomSummary.exhausting_count }}
+      </span>
+      <span class="opacity-70">{{ t('admin.unifiedManage.statsTotalMessages') }}：<b :class="[primaryTextClass]">{{ roomSummary.total_messages }}</b></span>
+      <span class="opacity-70">{{ t('admin.unifiedManage.statsCachedFiles') }}：<b :class="[primaryTextClass]">{{ roomSummary.total_cached }}</b></span>
+      <span class="opacity-70">{{ t('admin.unifiedManage.statsOnline') }}（{{ t('admin.unifiedManage.thisPage') }}）：<b :class="[primaryTextClass]">{{ roomTotalOnline }}</b></span>
     </div>
 
     <!-- 文件列表 Tab -->
@@ -207,7 +252,7 @@
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.fileManage.headers.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
+          <tbody class="divide-y whitespace-nowrap" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
             <tr v-if="visibleFileList.length === 0">
               <td colspan="10" class="px-4 py-6 text-center text-sm" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">{{ t('common.noData') }}</td>
             </tr>
@@ -269,7 +314,7 @@
                 </td>
                 <td class="px-4 py-3">
                   <div class="flex items-center gap-2">
-                    <button @click="showFileDetail(file)" class="text-xs text-sky-500 hover:text-sky-700" :title="t('admin.unifiedManage.view')">
+                    <button data-test="file-view" @click="showFileDetail(file)" class="text-xs text-sky-500 hover:text-sky-700" :title="t('admin.unifiedManage.view')">
                       <EyeIcon class="w-4 h-4" />
                     </button>
                     <QuickExtendMenu target="file" :item="file" @extended="reloadAll" />
@@ -323,11 +368,12 @@
         </button>
       </div>
 
-      <!-- 收件箱表格 -->
+      <!-- 收件箱表格：12 列挤在 880px 里会把「取件次数」压成一字一行，
+           用 min-w + 表头 nowrap 顶开，横向滚动交给外层 overflow-auto -->
       <div class="overflow-auto rounded-lg border max-h-[68vh] custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
-        <table class="min-w-full divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']">
+        <table class="w-full min-w-[1040px] divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']">
           <thead class="sticky top-0 z-10" :class="[isDarkMode ? 'bg-gray-900' : 'bg-gray-50']">
-            <tr>
+            <tr class="whitespace-nowrap">
               <th class="px-4 py-3 w-10">
                 <input
                   type="checkbox"
@@ -340,17 +386,18 @@
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.adminCode') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.retrieveCode') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.deliveryCode') }}</th>
-              <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortCollectionsBy('file_count')">{{ t('admin.unifiedManage.filesCount') }}{{ sortArrow(collectionSort, 'file_count') }}</th>
-              <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortCollectionsBy('used_count')">{{ t('admin.unifiedManage.retrievalCount') }}{{ sortArrow(collectionSort, 'used_count') }}</th>
+              <!-- 文件数 / 取件次数并进名称单元格的第二行：12 列时这两列会把有效期限
+                   和操作列挤出容器，而它们本身只是两个短数字，跟着对象名走更好扫 -->
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.status') }}</th>
+              <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.health') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortCollectionsBy('created_at')">{{ t('admin.unifiedManage.createdAt') }}{{ sortArrow(collectionSort, 'created_at') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.expireInfo') }}</th>
-              <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.fileManage.headers.actions') }}</th>
+              <th class="px-4 py-3 text-left text-xs font-medium uppercase sticky right-0 z-20 border-l" :class="[isDarkMode ? 'bg-gray-900 text-gray-400 border-gray-700' : 'bg-gray-50 text-gray-500 border-gray-200']">{{ t('manage.fileManage.headers.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
+          <tbody class="divide-y whitespace-nowrap" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
             <tr v-if="visibleCollectionList.length === 0">
-              <td colspan="11" class="px-4 py-6 text-center text-sm" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">{{ t('common.noData') }}</td>
+              <td colspan="10" class="px-4 py-6 text-center text-sm" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">{{ t('common.noData') }}</td>
             </tr>
             <tr v-for="col in visibleCollectionList" :key="col.id" class="hover:bg-opacity-50 transition-colors" :class="[isDarkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-50']">
               <td class="px-4 py-3">
@@ -362,9 +409,15 @@
                 />
               </td>
               <td class="px-4 py-3 text-sm" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
-                <div class="flex items-center gap-2">
-                  <InboxIcon class="w-4 h-4 text-indigo-500 flex-shrink-0" />
-                  <span class="truncate max-w-[120px]">{{ col.title || '-' }}</span>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <InboxIcon class="w-4 h-4 text-indigo-500 flex-shrink-0" />
+                    <span class="truncate max-w-[120px]">{{ col.title || '-' }}</span>
+                  </div>
+                  <p class="mt-0.5 text-xs" :class="[mutedTextColor]">
+                    {{ t('admin.unifiedManage.fileCount') }} {{ col.file_count }}/{{ col.max_files }}
+                    · {{ t('admin.unifiedManage.retrievalCount') }} {{ col.used_count ?? 0 }}
+                  </p>
                 </div>
               </td>
               <td class="px-4 py-3 text-sm font-mono" :class="[isDarkMode ? 'text-indigo-400' : 'text-indigo-600']">
@@ -402,8 +455,6 @@
                   </button>
                 </span>
               </td>
-              <td class="px-4 py-3 text-sm" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-700']">{{ col.file_count }}/{{ col.max_files }}</td>
-              <td class="px-4 py-3 text-sm" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-700']">{{ col.used_count ?? 0 }}</td>
               <td class="px-4 py-3">
                 <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium" :class="[
                   col.is_expired
@@ -411,15 +462,24 @@
                     : (isDarkMode ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700')
                 ]">{{ col.is_expired ? t('admin.unifiedManage.expired') : t('admin.unifiedManage.active') }}</span>
               </td>
+              <td class="px-4 py-3">
+                <span
+                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap"
+                  :class="healthBadgeClass(col)"
+                  :title="healthReasonText(col)"
+                >{{ healthLabel(col) }}</span>
+              </td>
               <td class="px-4 py-3 text-xs" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ col.displayCreatedAt || '-' }}</td>
               <td class="px-4 py-3 text-xs" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
                 <div>整箱：{{ formatExpireAt(col.expired_at, col.expire_style, (col.delivery_count ?? 0) - (col.delivery_used_count ?? 0)) }}</div>
                 <div class="mt-0.5">投递：{{ formatExpireAt(col.delivery_expired_at, col.delivery_expire_style, (col.delivery_count ?? 0) - (col.delivery_used_count ?? 0)) }}</div>
                 <div class="mt-0.5">取件：{{ formatExpireAt(col.retrieve_expired_at, col.retrieve_expire_style) }}</div>
               </td>
-              <td class="px-4 py-3">
+              <!-- 操作列 sticky：表格仍可能横向滚动（有效期限列本身很宽），
+                   固定在右侧才能保证「不用滚到最右也能点」 -->
+              <td class="px-4 py-3 sticky right-0 z-10 border-l" :class="[isDarkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-100']">
                 <div class="flex items-center gap-2">
-                  <button @click="showCollectionFiles(col)" class="text-xs text-sky-500 hover:text-sky-700" :title="t('admin.unifiedManage.view')">
+                  <button data-test="collection-view" @click="showCollectionFiles(col)" class="text-xs text-sky-500 hover:text-sky-700" :title="t('admin.unifiedManage.view')">
                     <EyeIcon class="w-4 h-4" />
                   </button>
                   <QuickExtendMenu target="collection" :item="col" @extended="reloadAll" />
@@ -490,14 +550,15 @@
               <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortRoomsBy('online_count')">{{ t('admin.unifiedManage.accessCount') }}{{ sortArrow(roomSort, 'online_count') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.roomFeature') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.status') }}</th>
+              <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.health') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase cursor-pointer select-none" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']" @click="sortRoomsBy('created_at')">{{ t('admin.unifiedManage.createdAt') }}{{ sortArrow(roomSort, 'created_at') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('admin.unifiedManage.expireInfo') }}</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.fileManage.headers.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
+          <tbody class="divide-y whitespace-nowrap" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-100']">
             <tr v-if="visibleRoomList.length === 0">
-              <td colspan="9" class="px-4 py-6 text-center text-sm" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">{{ t('common.noData') }}</td>
+              <td colspan="10" class="px-4 py-6 text-center text-sm" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">{{ t('common.noData') }}</td>
             </tr>
             <tr v-for="room in visibleRoomList" :key="room.id" class="hover:bg-opacity-50 transition-colors" :class="[isDarkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-50']">
               <td class="px-4 py-3">
@@ -561,13 +622,20 @@
                     : (isDarkMode ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700')
                 ]">{{ room.is_expired ? t('admin.unifiedManage.expired') : t('admin.unifiedManage.active') }}</span>
               </td>
+              <td class="px-4 py-3">
+                <span
+                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap"
+                  :class="healthBadgeClass(room)"
+                  :title="healthReasonText(room)"
+                >{{ healthLabel(room) }}</span>
+              </td>
               <td class="px-4 py-3 text-xs" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ room.displayCreatedAt }}</td>
               <td class="px-4 py-3 text-xs" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
                 {{ formatExpireAt(room.expired_at, room.expire_style, room.expired_count) }}
               </td>
               <td class="px-4 py-3">
                 <div class="flex items-center gap-2">
-                  <button @click="showRoomDetail(room)" class="text-xs text-sky-500 hover:text-sky-700" :title="t('admin.unifiedManage.view')">
+                  <button data-test="room-view" @click="showRoomDetail(room)" class="text-xs text-sky-500 hover:text-sky-700" :title="t('admin.unifiedManage.view')">
                     <EyeIcon class="w-4 h-4" />
                   </button>
                   <QuickExtendMenu target="room" :item="room" @extended="reloadAll" />
@@ -721,54 +789,112 @@
                 {{ t('common.noData') }}
               </div>
             </div>
-            <!-- 收件箱完整数据 + 取件二维码 -->
-            <div v-if="selectedCollection" class="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-4 mt-3 items-center border-t pt-3" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-100']">
-              <div class="space-y-2.5 text-sm min-w-0">
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.retrieveCode') }}</span>
-                  <span class="flex items-center gap-1.5 font-mono" :class="[primaryTextClass]">
-                    {{ selectedCollection.retrieve_code || '-' }}
-                    <template v-if="selectedCollection.retrieve_code">
-                      <button @click="copyText(selectedCollection.retrieve_code)" class="text-emerald-500 hover:text-emerald-700" :title="t('common.copy')"><CopyIcon class="w-3.5 h-3.5" /></button>
-                      <button @click="copyCollectionRetrieveLink(selectedCollection)" class="text-emerald-500 hover:text-emerald-700" :title="t('admin.unifiedManage.copyLink')"><LinkIcon class="w-3.5 h-3.5" /></button>
-                    </template>
-                  </span>
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.deliveryCode') }}</span>
-                  <span class="flex items-center gap-1.5 font-mono" :class="[primaryTextClass]">
-                    {{ selectedCollection.delivery_code }}
-                    <button @click="copyText(selectedCollection.delivery_code)" class="text-amber-500 hover:text-amber-700" :title="t('common.copy')"><CopyIcon class="w-3.5 h-3.5" /></button>
-                    <button @click="copyCollectionDeliveryLink(selectedCollection)" class="text-amber-500 hover:text-amber-700" :title="t('admin.unifiedManage.copyLink')"><LinkIcon class="w-3.5 h-3.5" /></button>
-                  </span>
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.filesCount') }}</span>
-                  <span :class="[primaryTextClass]">{{ selectedCollection.file_count }}/{{ selectedCollection.max_files }}</span>
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.retrievalCount') }}</span>
-                  <span :class="[primaryTextClass]">{{ selectedCollection.used_count ?? 0 }}</span>
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.status') }}</span>
+            <!-- 收件箱完整数据 + 生命周期 + 取件二维码 -->
+            <div v-if="selectedCollection" class="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-4 mt-3 items-start border-t pt-3" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-100']">
+              <div class="space-y-3 text-sm min-w-0">
+                <!-- 结论行：状态 + 健康度（悬停看原因） -->
+                <div class="flex items-center gap-2 flex-wrap">
                   <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium" :class="[
                     selectedCollection.is_expired
                       ? (isDarkMode ? 'bg-red-900/30 text-red-400' : 'bg-red-100 text-red-700')
                       : (isDarkMode ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700')
                   ]">{{ selectedCollection.is_expired ? t('admin.unifiedManage.expired') : t('admin.unifiedManage.active') }}</span>
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.createdAt') }}</span>
-                  <span :class="[primaryTextClass]">{{ selectedCollection.displayCreatedAt || '-' }}</span>
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.expireInfo') }}</span>
-                  <span class="text-right text-xs" :class="[primaryTextClass]">
-                    <div>整箱：{{ formatExpireAt(selectedCollection.expired_at, selectedCollection.expire_style, (selectedCollection.delivery_count ?? 0) - (selectedCollection.delivery_used_count ?? 0)) }}</div>
-                    <div>投递：{{ formatExpireAt(selectedCollection.delivery_expired_at, selectedCollection.delivery_expire_style, (selectedCollection.delivery_count ?? 0) - (selectedCollection.delivery_used_count ?? 0)) }}</div>
-                    <div>取件：{{ formatExpireAt(selectedCollection.retrieve_expired_at, selectedCollection.retrieve_expire_style) }}</div>
+                  <span
+                    class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
+                    :class="healthBadgeClass(selectedCollection)"
+                    :title="healthReasonText(selectedCollection)"
+                  >{{ healthLabel(selectedCollection) }}</span>
+                  <span v-if="selectedCollection.description" class="text-xs truncate" :class="[mutedTextColor]">
+                    {{ selectedCollection.description }}
                   </span>
+                </div>
+
+                <!-- 基本信息：三码 + 创建者 + 创建时间 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.adminCode') }}</span>
+                    <span class="flex items-center gap-1.5 font-mono" :class="[primaryTextClass]">
+                      {{ selectedCollection.collection_code }}
+                      <button @click="copyText(selectedCollection.collection_code)" class="text-indigo-500 hover:text-indigo-700" :title="t('common.copy')"><CopyIcon class="w-3.5 h-3.5" /></button>
+                      <button @click="copyCollectionManageLink(selectedCollection)" class="text-indigo-500 hover:text-indigo-700" :title="t('admin.unifiedManage.copyLink')"><LinkIcon class="w-3.5 h-3.5" /></button>
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.retrieveCode') }}</span>
+                    <span class="flex items-center gap-1.5 font-mono" :class="[primaryTextClass]">
+                      {{ selectedCollection.retrieve_code || '-' }}
+                      <template v-if="selectedCollection.retrieve_code">
+                        <button @click="copyText(selectedCollection.retrieve_code)" class="text-emerald-500 hover:text-emerald-700" :title="t('common.copy')"><CopyIcon class="w-3.5 h-3.5" /></button>
+                        <button @click="copyCollectionRetrieveLink(selectedCollection)" class="text-emerald-500 hover:text-emerald-700" :title="t('admin.unifiedManage.copyLink')"><LinkIcon class="w-3.5 h-3.5" /></button>
+                      </template>
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.deliveryCode') }}</span>
+                    <span class="flex items-center gap-1.5 font-mono" :class="[primaryTextClass]">
+                      {{ selectedCollection.delivery_code }}
+                      <button @click="copyText(selectedCollection.delivery_code)" class="text-amber-500 hover:text-amber-700" :title="t('common.copy')"><CopyIcon class="w-3.5 h-3.5" /></button>
+                      <button @click="copyCollectionDeliveryLink(selectedCollection)" class="text-amber-500 hover:text-amber-700" :title="t('admin.unifiedManage.copyLink')"><LinkIcon class="w-3.5 h-3.5" /></button>
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.detailCreator') }}</span>
+                    <span class="truncate" :class="[primaryTextClass]">
+                      {{ selectedCollection.creator_name || '-' }}
+                      <span v-if="selectedCollection.creator_ip" class="text-xs font-mono" :class="[mutedTextColor]">{{ selectedCollection.creator_ip }}</span>
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.createdAt') }}</span>
+                    <span :class="[primaryTextClass]">{{ selectedCollection.displayCreatedAt || '-' }}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.retrievalCount') }}</span>
+                    <span :class="[primaryTextClass]">{{ selectedCollection.used_count ?? 0 }}</span>
+                  </div>
+                </div>
+
+                <!-- 容量：文件数 + 投递次数（次数 -1 为不限） -->
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between text-xs">
+                    <span :class="[mutedTextColor]">{{ t('admin.unifiedManage.detailCapacity') }}</span>
+                    <span :class="[primaryTextClass]">{{ selectedCollection.file_count }} / {{ selectedCollection.max_files }}</span>
+                  </div>
+                  <div class="h-1.5 rounded-full overflow-hidden" :class="[isDarkMode ? 'bg-gray-700' : 'bg-gray-100']">
+                    <div
+                      class="h-full rounded-full transition-all"
+                      :class="percentOf(selectedCollection.file_count, selectedCollection.max_files) >= 100 ? 'bg-red-500' : 'bg-indigo-500'"
+                      :style="{ width: percentOf(selectedCollection.file_count, selectedCollection.max_files) + '%' }"
+                    ></div>
+                  </div>
+                  <div class="flex items-center justify-between text-xs" v-if="(selectedCollection.delivery_count ?? -1) >= 0">
+                    <span :class="[mutedTextColor]">{{ t('admin.unifiedManage.deliveryExpire') }}</span>
+                    <span :class="[primaryTextClass]">
+                      {{ selectedCollection.delivery_used_count ?? 0 }} / {{ selectedCollection.delivery_count }}
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 生命周期：三个独立过期点，各自给时间点与剩余 -->
+                <div class="space-y-2">
+                  <p class="text-xs font-medium" :class="[mutedTextColor]">{{ t('admin.unifiedManage.detailLifecycle') }}</p>
+                  <div
+                    v-for="row in collectionLifecycleRows"
+                    :key="row.label"
+                    class="grid grid-cols-[auto_1fr_auto] items-center gap-2 text-xs"
+                  >
+                    <span class="w-10 shrink-0" :class="[mutedTextColor]">{{ row.label }}</span>
+                    <span class="truncate" :class="[row.expired ? 'text-red-500' : primaryTextClass]">
+                      {{ formatExpireAt(row.at, row.style, row.count) }}
+                      <span class="opacity-60">· {{ remainingText(row.at, row.style, row.count, row.expired) }}</span>
+                    </span>
+                    <span
+                      class="px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                      :class="row.expired
+                        ? (isDarkMode ? 'bg-red-900/30 text-red-400' : 'bg-red-100 text-red-700')
+                        : (isDarkMode ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700')"
+                    >{{ row.expired ? t('admin.unifiedManage.expired') : t('admin.unifiedManage.statusActive') }}</span>
+                  </div>
                 </div>
               </div>
               <!-- 取件二维码 -->
@@ -859,6 +985,14 @@
                 <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.maxMembers') }}</span>
                 <span :class="[primaryTextClass]">{{ selectedRoom.max_members }}</span>
               </div>
+              <!-- 在线/上限进度：一眼看出这个房间是否已经挤满 -->
+              <div class="h-1.5 rounded-full overflow-hidden" :class="[isDarkMode ? 'bg-gray-700' : 'bg-gray-100']">
+                <div
+                  class="h-full rounded-full transition-all"
+                  :class="percentOf(selectedRoom.online_count, selectedRoom.max_members) >= 100 ? 'bg-amber-500' : 'bg-indigo-500'"
+                  :style="{ width: percentOf(selectedRoom.online_count, selectedRoom.max_members) + '%' }"
+                ></div>
+              </div>
               <div class="flex items-center justify-between gap-3">
                 <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.roomSaveMessages') }}</span>
                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium"
@@ -893,20 +1027,41 @@
               </div>
               <div class="flex items-center justify-between gap-3">
                 <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.status') }}</span>
-                <span
-                  class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
-                  :class="selectedRoom.is_expired
-                    ? (isDarkMode ? 'bg-red-900/30 text-red-400' : 'bg-red-100 text-red-700')
-                    : (isDarkMode ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700')"
-                >{{ selectedRoom.is_expired ? t('admin.unifiedManage.expired') : t('admin.unifiedManage.active') }}</span>
+                <span class="flex items-center gap-1.5">
+                  <span
+                    class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
+                    :class="selectedRoom.is_expired
+                      ? (isDarkMode ? 'bg-red-900/30 text-red-400' : 'bg-red-100 text-red-700')
+                      : (isDarkMode ? 'bg-green-900/30 text-green-400' : 'bg-green-100 text-green-700')"
+                  >{{ selectedRoom.is_expired ? t('admin.unifiedManage.expired') : t('admin.unifiedManage.active') }}</span>
+                  <!-- 健康度是「为什么标红/标黄」的解释层，悬停看全部原因 -->
+                  <span
+                    class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
+                    :class="healthBadgeClass(selectedRoom)"
+                    :title="healthReasonText(selectedRoom)"
+                  >{{ healthLabel(selectedRoom) }}</span>
+                </span>
               </div>
               <div class="flex items-center justify-between gap-3">
                 <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.expireInfo') }}</span>
-                <span :class="[primaryTextClass]">{{ formatExpireAt(selectedRoom.expired_at, selectedRoom.expire_style, selectedRoom.expired_count) }}</span>
+                <span class="text-right" :class="[primaryTextClass]">
+                  {{ formatExpireAt(selectedRoom.expired_at, selectedRoom.expire_style, selectedRoom.expired_count) }}
+                  <span class="block text-xs opacity-60">
+                    {{ remainingText(selectedRoom.expired_at, selectedRoom.expire_style, selectedRoom.expired_count, selectedRoom.is_expired) }}
+                  </span>
+                </span>
               </div>
               <div class="flex items-center justify-between gap-3">
                 <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.createdAt') }}</span>
                 <span :class="[primaryTextClass]">{{ selectedRoom.displayCreatedAt }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.detailMode') }}</span>
+                <span class="font-mono text-xs" :class="[primaryTextClass]">{{ selectedRoom.mode || '-' }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.detailCreatorIp') }}</span>
+                <span class="font-mono text-xs" :class="[primaryTextClass]">{{ selectedRoom.creator_ip || '-' }}</span>
               </div>
               <div class="flex items-center justify-between gap-3">
                 <span class="text-xs" :class="[mutedTextColor]">{{ t('admin.unifiedManage.roomLink') }}</span>
@@ -1370,7 +1525,16 @@ const reloadCurrentTab = async () => {
 // 切到房间 Tab 且未加载过时，懒加载列表
 watch(activeTab, (tab) => {
   if (tab === 'rooms' && rooms.value.length === 0) loadRooms()
+  if (tab === 'collections' && collectionList.value.length === 0) loadCollections()
   if (tab === 'audit' && auditRows.value.length === 0) loadAudit()
+  // 预设按 tab 分开存，切 tab 后必须重新拉，否则下拉里还是上一个 tab 的视图名字。
+  // 同时清掉选中项：那个 id 属于另一个列表，留着会让「删除预设」删错对象。
+  if (tab !== 'audit') {
+    presetSelectedId.value = ''
+    collectionPresetSelectedId.value = ''
+    roomPresetSelectedId.value = ''
+    void loadPresets()
+  }
 })
 
 // 复制文本（经 useClipboard 封装，自动提示）
@@ -1439,6 +1603,12 @@ const auditActionOptions = computed(() => [
   { value: 'file_view_preset_create', label: t('admin.unifiedManage.auditActionPresetCreate') },
   { value: 'file_view_preset_update', label: t('admin.unifiedManage.auditActionPresetUpdate') },
   { value: 'file_view_preset_delete', label: t('admin.unifiedManage.auditActionPresetDelete') },
+  { value: 'collection_view_preset_create', label: t('admin.unifiedManage.auditActionCollectionPresetCreate') },
+  { value: 'collection_view_preset_update', label: t('admin.unifiedManage.auditActionCollectionPresetUpdate') },
+  { value: 'collection_view_preset_delete', label: t('admin.unifiedManage.auditActionCollectionPresetDelete') },
+  { value: 'room_view_preset_create', label: t('admin.unifiedManage.auditActionRoomPresetCreate') },
+  { value: 'room_view_preset_update', label: t('admin.unifiedManage.auditActionRoomPresetUpdate') },
+  { value: 'room_view_preset_delete', label: t('admin.unifiedManage.auditActionRoomPresetDelete') },
 ])
 
 /**
@@ -1483,6 +1653,21 @@ const fileSummary = ref({
   expiring_soon_count: 0, exhausting_count: 0, storage_issue_count: 0, never_retrieved_count: 0,
 })
 
+/** 收件箱 / 房间的汇总：字段各自不同，都只取统计条要用的那几个 */
+const collectionSummary = ref({
+  total: 0, active_count: 0, expired_count: 0, total_files: 0,
+  health_attention_count: 0, health_danger_count: 0, health_warning_count: 0,
+  health_info_count: 0, healthy_count: 0, permanent_count: 0,
+  expiring_soon_count: 0, delivery_expired_count: 0, retrieve_expired_count: 0,
+  full_count: 0, empty_count: 0,
+})
+const roomSummary = ref({
+  total: 0, active_count: 0, expired_count: 0, total_messages: 0, total_cached: 0,
+  persisting_count: 0, health_attention_count: 0, health_danger_count: 0,
+  health_warning_count: 0, health_info_count: 0, healthy_count: 0,
+  permanent_count: 0, expiring_soon_count: 0, exhausting_count: 0, empty_count: 0,
+})
+
 const loadFileSummary = async () => {
   try {
     const res = await adminApi.getAdminFileSummary()
@@ -1490,6 +1675,78 @@ const loadFileSummary = async () => {
   } catch {
     // 汇总失败不该挡住列表：统计条退回上一份数据即可（首次则为全 0）
   }
+}
+
+const loadCollectionSummary = async () => {
+  try {
+    const res = await adminApi.getAdminCollectionSummary()
+    if (res.detail) collectionSummary.value = { ...collectionSummary.value, ...res.detail }
+  } catch {
+    // 同上：统计是增强信息，失败不阻断列表
+  }
+}
+
+const loadRoomSummary = async () => {
+  try {
+    const res = await adminApi.getAdminRoomSummary()
+    if (res.detail) roomSummary.value = { ...roomSummary.value, ...res.detail }
+  } catch {
+    // 同上
+  }
+}
+
+// ============ 收件箱 / 房间的健康度筛选 ============
+//
+// 两个列表与文件列表**共用同一套徽章渲染**（state/severity/reasons），但可选值不同：
+// 收件箱有整箱/投递码/取件码三个独立过期点，房间有「次数耗尽」而没有物理文件概念。
+// 因此筛选项各写一份，值域必须与后端 COLLECTION_HEALTH_FILTERS / ROOM_HEALTH_FILTERS 对齐。
+const collectionHealthSel = ref<string>('')
+const collectionHealthFilterOptions = computed(() => [
+  { value: '', label: t('admin.unifiedManage.healthAll') },
+  { value: 'attention', label: t('admin.unifiedManage.healthAttention') },
+  { value: 'danger', label: t('admin.unifiedManage.healthDanger') },
+  { value: 'warning', label: t('admin.unifiedManage.healthWarning') },
+  { value: 'expired', label: t('admin.unifiedManage.statusExpired') },
+  { value: 'expiring_soon', label: t('admin.unifiedManage.healthExpiringSoon') },
+  { value: 'delivery_expired', label: t('admin.unifiedManage.healthDeliveryExpired') },
+  { value: 'retrieve_expired', label: t('admin.unifiedManage.healthRetrieveExpired') },
+  { value: 'permanent', label: t('admin.unifiedManage.healthPermanent') },
+  { value: 'healthy', label: t('admin.unifiedManage.healthHealthy') },
+])
+
+const roomHealthSel = ref<string>('')
+const roomHealthFilterOptions = computed(() => [
+  { value: '', label: t('admin.unifiedManage.healthAll') },
+  { value: 'attention', label: t('admin.unifiedManage.healthAttention') },
+  { value: 'danger', label: t('admin.unifiedManage.healthDanger') },
+  { value: 'warning', label: t('admin.unifiedManage.healthWarning') },
+  { value: 'expired', label: t('admin.unifiedManage.statusExpired') },
+  { value: 'expires_soon', label: t('admin.unifiedManage.healthExpiringSoon') },
+  { value: 'exhausting', label: t('admin.unifiedManage.healthExhausting') },
+  { value: 'permanent', label: t('admin.unifiedManage.healthPermanent') },
+  { value: 'healthy', label: t('admin.unifiedManage.healthHealthy') },
+])
+
+/** 切换收件箱健康度：回到第一页并清掉预设选中（当前视图已不等于那个预设） */
+const onCollectionHealthChange = (value: string) => {
+  collectionHealthSel.value = value
+  collectionParams.value.page = 1
+  collectionPresetSelectedId.value = ''
+  void loadCollections()
+}
+
+const onRoomHealthChange = (value: string) => {
+  roomHealthSel.value = value
+  roomParams.value.page = 1
+  roomPresetSelectedId.value = ''
+  void loadRooms()
+}
+
+/** 工具栏共用一个健康度下拉，按当前 tab 分派（三个 tab 的取值域不同） */
+const onHealthFilterChangeByTab = (value: string) => {
+  if (activeTab.value === 'collections') return onCollectionHealthChange(value)
+  if (activeTab.value === 'rooms') return onRoomHealthChange(value)
+  onHealthFilterChange(value)
 }
 
 const onHealthFilterChange = (value: string) => {
@@ -1513,7 +1770,9 @@ const healthLabel = (f: any) => {
   const severity = f?.health_severity
   if (severity === 'danger') return t('admin.unifiedManage.healthDanger')
   if (severity === 'warning') return t('admin.unifiedManage.healthWarning')
-  if (severity === 'info') return t('admin.unifiedManage.healthNeverRetrieved')
+  // info 在文件里是「长期没人取」，在收件箱/房间里是「建了一直没用」，
+  // 用一句中性的「待观察」同时覆盖两者，避免文案在三个 tab 里各说各话
+  if (severity === 'info') return t('admin.unifiedManage.healthInfo')
   return t('admin.unifiedManage.healthHealthy')
 }
 
@@ -1541,27 +1800,80 @@ const healthReasonText = (f: any) => {
     never_retrieved: t('admin.unifiedManage.healthNeverRetrieved'),
     storage_metadata_incomplete: t('admin.unifiedManage.healthStorageIncomplete'),
     permanent: t('admin.unifiedManage.healthPermanent'),
+    // 收件箱专属：三个独立过期点 + 满箱 + 建箱后无人投递
+    delivery_expired: t('admin.unifiedManage.healthDeliveryExpired'),
+    retrieve_expired: t('admin.unifiedManage.healthRetrieveExpired'),
+    full: t('admin.unifiedManage.healthFull'),
+    empty: t('admin.unifiedManage.healthEmpty'),
   }
   const reasons: string[] = Array.isArray(f?.health_reasons) ? f.health_reasons : []
   const text = reasons.map((r) => map[r] || r).join('、')
   return text || t('admin.unifiedManage.healthHealthyHint')
 }
 
-// ============ 列表视图预设 ============
-const viewPresets = ref<Array<{ id: string; name: string }>>([])
+// ============ 列表视图预设（文件 / 收件箱 / 房间各一份）============
+//
+// 三份独立而不是一份带 target 字段：预设的取值域不同（文件有 storage_issue，
+// 房间有 exhausting），混在一份里套用时必然出现「这个条件对我没意义」的静默忽略。
+// 后端也按 target 分了三个 KeyValue 键，前端与之对齐。
+interface PresetItem { id: string; name: string; filters?: Record<string, string> }
+
+const viewPresets = ref<PresetItem[]>([])
+const collectionPresets = ref<PresetItem[]>([])
+const roomPresets = ref<PresetItem[]>([])
+
 const presetSelectedId = ref('')
+const collectionPresetSelectedId = ref('')
+const roomPresetSelectedId = ref('')
+
 const presetFormOpen = ref(false)
 const presetNameDraft = ref('')
 
+/** 当前 tab 的预设列表 / 选中项（模板统一用这两个，避免三份 v-if 分支） */
+const currentPresets = computed(() => {
+  if (activeTab.value === 'collections') return collectionPresets.value
+  if (activeTab.value === 'rooms') return roomPresets.value
+  return viewPresets.value
+})
+
+const currentPresetSelectedId = computed({
+  get: () => {
+    if (activeTab.value === 'collections') return collectionPresetSelectedId.value
+    if (activeTab.value === 'rooms') return roomPresetSelectedId.value
+    return presetSelectedId.value
+  },
+  set: (value: string) => {
+    if (activeTab.value === 'collections') collectionPresetSelectedId.value = value
+    else if (activeTab.value === 'rooms') roomPresetSelectedId.value = value
+    else presetSelectedId.value = value
+  },
+})
+
+/** 当前 tab 的健康度筛选值（预设套用时按 tab 落到各自的 ref） */
+const currentHealthSel = computed(() => {
+  if (activeTab.value === 'collections') return collectionHealthSel.value
+  if (activeTab.value === 'rooms') return roomHealthSel.value
+  return healthFilterSel.value
+})
+
 const presetOptions = computed(() => [
   { value: '', label: t('admin.unifiedManage.viewPresetNone') },
-  ...viewPresets.value.map((p) => ({ value: p.id, label: p.name })),
+  ...currentPresets.value.map((p) => ({ value: p.id, label: p.name })),
 ])
 
+/** 拉取当前 tab 的预设（三个接口各自独立，互不阻塞） */
 const loadPresets = async () => {
   try {
-    const res = await adminApi.getFileViewPresets()
-    viewPresets.value = (res.detail?.items || []).map((p: any) => ({ id: p.id, name: p.name, filters: p.filters }))
+    if (activeTab.value === 'collections') {
+      const res = await adminApi.getCollectionViewPresets()
+      collectionPresets.value = res.detail?.items || []
+    } else if (activeTab.value === 'rooms') {
+      const res = await adminApi.getRoomViewPresets()
+      roomPresets.value = res.detail?.items || []
+    } else {
+      const res = await adminApi.getFileViewPresets()
+      viewPresets.value = res.detail?.items || []
+    }
   } catch {
     // 预设读取失败不影响列表使用
   }
@@ -1576,18 +1888,30 @@ const openPresetForm = () => {
 const currentFilterSnapshot = () => ({
   keyword: currentKeyword.value,
   status: statusQueryParam.value,
-  health: healthFilterSel.value,
-  sort_by: fileSort.value?.key || 'created_at',
-  sort_order: fileSort.value?.dir === 1 ? 'asc' : 'desc',
+  health: currentHealthSel.value,
+  // 排序只对文件列表有意义：收件箱/房间的列排序是前端对当前页做的本地排序，
+  // 后端不执行，存进预设会让用户以为「套用后就按那个排」。
+  ...(activeTab.value === 'files'
+    ? { sort_by: fileSort.value?.key || 'created_at', sort_order: fileSort.value?.dir === 1 ? 'asc' : 'desc' }
+    : {}),
 })
 
 const confirmSavePreset = async () => {
   const name = presetNameDraft.value.trim()
   if (!name) return
+  const payload = { name, filters: currentFilterSnapshot() }
   try {
-    const res = await adminApi.saveFileViewPreset({ name, filters: currentFilterSnapshot() })
+    if (activeTab.value === 'collections') {
+      const res = await adminApi.saveCollectionViewPreset(payload)
+      collectionPresetSelectedId.value = res.detail?.id || ''
+    } else if (activeTab.value === 'rooms') {
+      const res = await adminApi.saveRoomViewPreset(payload)
+      roomPresetSelectedId.value = res.detail?.id || ''
+    } else {
+      const res = await adminApi.saveFileViewPreset(payload)
+      presetSelectedId.value = res.detail?.id || ''
+    }
     presetFormOpen.value = false
-    presetSelectedId.value = res.detail?.id || ''
     await loadPresets()
   } catch {
     alertStore.showAlert(t('admin.unifiedManage.presetSaveFailed'), 'error')
@@ -1595,13 +1919,28 @@ const confirmSavePreset = async () => {
 }
 
 const applyPreset = (id: string) => {
-  presetSelectedId.value = id
+  currentPresetSelectedId.value = id
   if (!id) return
-  const preset = viewPresets.value.find((p) => p.id === id) as any
+  const preset = currentPresets.value.find((p) => p.id === id)
   if (!preset?.filters) return
   const f = preset.filters
   currentKeyword.value = f.keyword || ''
   statusFilterSel.value = f.status ? String(f.status).split(',').filter(Boolean) : []
+
+  if (activeTab.value === 'collections') {
+    collectionHealthSel.value = f.health || ''
+    collectionParams.value.page = 1
+    collectionParams.value.keyword = currentKeyword.value
+    void loadCollections()
+    return
+  }
+  if (activeTab.value === 'rooms') {
+    roomHealthSel.value = f.health || ''
+    roomParams.value.page = 1
+    roomParams.value.keyword = currentKeyword.value
+    void loadRooms()
+    return
+  }
   healthFilterSel.value = f.health || ''
   fileSort.value = f.sort_by ? { key: f.sort_by, dir: f.sort_order === 'asc' ? 1 : -1 } : null
   fileParams.value.page = 1
@@ -1610,10 +1949,13 @@ const applyPreset = (id: string) => {
 }
 
 const removePreset = async () => {
-  if (!presetSelectedId.value) return
+  const id = currentPresetSelectedId.value
+  if (!id) return
   try {
-    await adminApi.deleteFileViewPreset(presetSelectedId.value)
-    presetSelectedId.value = ''
+    if (activeTab.value === 'collections') await adminApi.deleteCollectionViewPreset(id)
+    else if (activeTab.value === 'rooms') await adminApi.deleteRoomViewPreset(id)
+    else await adminApi.deleteFileViewPreset(id)
+    currentPresetSelectedId.value = ''
     await loadPresets()
   } catch {
     alertStore.showAlert(t('admin.unifiedManage.presetDeleteFailed'), 'error')
@@ -1801,6 +2143,44 @@ const fileDetailQrValue = computed(() =>
 const collectionQrValue = computed(() =>
   selectedCollection.value?.retrieve_code ? buildRetrieveUrl(selectedCollection.value.retrieve_code) : ''
 )
+
+/**
+ * 收件箱详情的生命周期三行（整箱 / 投递码 / 取件码）。
+ *
+ * 放在 computed 而不是模板内联数组：内联写法每次渲染都会重建对象、且 `row.style`
+ * 这类联合类型在 vue-tsc 下推断成 string 后传给剩余时长函数会报错。
+ */
+const collectionLifecycleRows = computed(() => {
+  const col = selectedCollection.value
+  if (!col) return []
+  const remainingDeliveries =
+    (col.delivery_count ?? -1) >= 0
+      ? (col.delivery_count ?? 0) - (col.delivery_used_count ?? 0)
+      : undefined
+  return [
+    {
+      label: t('admin.unifiedManage.collectionExpire'),
+      at: col.expired_at,
+      style: col.expire_style,
+      expired: col.is_expired,
+      count: undefined as number | undefined,
+    },
+    {
+      label: t('admin.unifiedManage.deliveryExpire'),
+      at: col.delivery_expired_at,
+      style: col.delivery_expire_style,
+      expired: col.is_delivery_expired,
+      count: remainingDeliveries,
+    },
+    {
+      label: t('admin.unifiedManage.retrieveExpire'),
+      at: col.retrieve_expired_at,
+      style: col.retrieve_expire_style,
+      expired: col.is_retrieve_expired,
+      count: undefined as number | undefined,
+    },
+  ]
+})
 // 房间查看弹窗：房间链接二维码
 const roomQrValue = computed(() =>
   selectedRoom.value?.room_code ? buildAppUrl(`/direct/room/${selectedRoom.value.room_code}`) : ''
@@ -2047,7 +2427,11 @@ const collectionFiles = ref<CollectionFileItem[]>([])
 
 const loadCollections = async () => {
   try {
-    const res = await adminApi.getAdminCollectionList({ ...collectionParams.value, status: statusQueryParam.value })
+    const res = await adminApi.getAdminCollectionList({
+      ...collectionParams.value,
+      status: statusQueryParam.value,
+      health: collectionHealthSel.value,
+    })
     if (res.detail) {
       const total = Number(res.detail.total || 0)
       const maxPage = Math.max(1, Math.ceil(total / collectionParams.value.size))
@@ -2114,8 +2498,8 @@ const roomSort = ref<SortState | null>(null)
 const visibleRoomList = computed(() => {
   return sortList(rooms.value, roomSort.value)
 })
-const roomActiveCount = computed(() => rooms.value.filter((r) => !r.is_expired).length)
-const roomExpiredCount = computed(() => rooms.value.length - roomActiveCount.value)
+// 有效/过期条数改由 `/admin/room/summary` 提供（全站口径）：原来按当前页算，
+// 一翻页数字就跳，还会把「第 2 页有 0 条过期」误读成「全站没有过期」。
 const roomTotalOnline = computed(() => rooms.value.reduce((s, r) => s + (Number(r.online_count) || 0), 0))
 const allRoomsSelected = computed(
   () => rooms.value.length > 0 && rooms.value.every((r) => selectedRoomIds.value.has(r.id))
@@ -2161,7 +2545,11 @@ const batchCopyRoomLinks = async () => {
 
 const loadRooms = async () => {
   try {
-    const res = await adminApi.getAdminRoomList({ ...roomParams.value, status: statusQueryParam.value })
+    const res = await adminApi.getAdminRoomList({
+      ...roomParams.value,
+      status: statusQueryParam.value,
+      health: roomHealthSel.value,
+    })
     if (res.detail) {
       const total = Number(res.detail.total || 0)
       const maxPage = Math.max(1, Math.ceil(total / roomParams.value.size))
@@ -2210,6 +2598,12 @@ const auditActionLabel = (action: string) => {
     file_view_preset_create: 'admin.unifiedManage.auditActionPresetCreate',
     file_view_preset_update: 'admin.unifiedManage.auditActionPresetUpdate',
     file_view_preset_delete: 'admin.unifiedManage.auditActionPresetDelete',
+    collection_view_preset_create: 'admin.unifiedManage.auditActionCollectionPresetCreate',
+    collection_view_preset_update: 'admin.unifiedManage.auditActionCollectionPresetUpdate',
+    collection_view_preset_delete: 'admin.unifiedManage.auditActionCollectionPresetDelete',
+    room_view_preset_create: 'admin.unifiedManage.auditActionRoomPresetCreate',
+    room_view_preset_update: 'admin.unifiedManage.auditActionRoomPresetUpdate',
+    room_view_preset_delete: 'admin.unifiedManage.auditActionRoomPresetDelete',
   }
   const key = map[action]
   return key ? t(key) : action
@@ -2306,13 +2700,51 @@ const formatExpireAt = (expiredAt?: string | null, style?: string, count?: numbe
   return formatTimestamp(expiredAt)
 }
 
+/**
+ * 剩余时长：把「还有多久到期」说成人话。
+ *
+ * 与 `formatExpireAt`（显示到期**时间点**）互补：详情页要的是「还剩 3 天」这种
+ * 可判断的结论，而不是让管理员自己拿到期时间跟现在相减。
+ * 次数型没有时间点，直接说剩余次数；`count` 为负表示非次数模式。
+ */
+const remainingText = (expiredAt?: string | null, style?: string, count?: number, isExpired = false): string => {
+  if (style === 'count') {
+    if (typeof count === 'number' && count >= 0) {
+      return count === 0 ? t('admin.unifiedManage.lifecycleNoCount') : `${count}${t('common.times')}`
+    }
+    return t('admin.unifiedManage.lifecycleForever')
+  }
+  if (!expiredAt) return t('admin.unifiedManage.lifecycleForever')
+  const diff = new Date(expiredAt).getTime() - Date.now()
+  const abs = Math.abs(diff)
+  const days = Math.floor(abs / 86400000)
+  const hours = Math.floor((abs % 86400000) / 3600000)
+  const minutes = Math.floor((abs % 3600000) / 60000)
+  const text =
+    days > 0
+      ? `${days}${t('common.day')}${hours}${t('common.hour')}`
+      : hours > 0
+        ? `${hours}${t('common.hour')}${minutes}${t('common.minute')}`
+        : `${Math.max(1, minutes)}${t('common.minute')}`
+  // 已过期时给出「已超出多久」比只显示负数更有用（判断是否还在宽限清理期内）
+  return isExpired ? `${t('admin.unifiedManage.lifecycleOverdue')} ${text}` : text
+}
+
+/** 进度百分比（0~100），容量/占用的进度条用；分母为 0 视为满 */
+const percentOf = (used: number, total: number): number => {
+  if (!total || total <= 0) return 100
+  return Math.max(0, Math.min(100, Math.round((used / total) * 100)))
+}
+
 // ============ 通用 ============
 const reloadAll = () => {
   void loadFiles()
   // 增删改后汇总必须重算，否则统计条会停在旧数字上（列表已经变了、条还没变）
   void loadFileSummary()
   void loadCollections()
+  void loadCollectionSummary()
   void loadRooms()
+  void loadRoomSummary()
 }
 
 /** 清空搜索并刷新当前 Tab */
@@ -2326,6 +2758,8 @@ onMounted(() => {
   loadFileSummary()
   loadPresets()
   loadCollections()
+  loadCollectionSummary()
   loadRooms()
+  loadRoomSummary()
 })
 </script>

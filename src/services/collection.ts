@@ -22,10 +22,12 @@ import type {
   CollectionManageResponse,
   CollectionRetrieveResponse,
   AdminCollectionItem,
+  AdminCollectionHealthSummary,
   CollectionFileItem,
   UpdateCollectionConfigRequest,
   UpdateCollectionConfigResponse,
 } from '@/types/collection'
+import type { FileViewPreset, FileViewPresetListResponse } from '@/types/file'
 
 export class CollectionService {
   /** 创建收件箱（返回三码） */
@@ -101,14 +103,39 @@ export class CollectionService {
 
   // ============ 后台管理接口 ============
 
-  /** 获取收件箱列表 */
+  /** 获取收件箱列表（`health` 为健康度筛选，取值见后端 COLLECTION_HEALTH_FILTERS） */
   static async getAdminCollectionList(params: {
     page: number
     size: number
     keyword?: string
     status?: string
+    health?: string
   }): Promise<ApiResponse<{ page: number; size: number; data: AdminCollectionItem[]; total: number }>> {
     return api.get('/admin/collection/list', { params })
+  }
+
+  /** 收件箱健康度汇总（全站口径，统计条用；与列表分开避免每页重算） */
+  static async getAdminCollectionSummary(): Promise<ApiResponse<AdminCollectionHealthSummary>> {
+    return api.get('/admin/collection/summary')
+  }
+
+  /** 收件箱列表视图预设：列出全部 */
+  static async getCollectionViewPresets(): Promise<ApiResponse<FileViewPresetListResponse>> {
+    return api.get('/admin/collection/view-presets')
+  }
+
+  /** 保存收件箱视图预设（`id` 为空 = 新建；同名合并） */
+  static async saveCollectionViewPreset(payload: {
+    id?: string
+    name: string
+    filters: Record<string, string>
+  }): Promise<ApiResponse<FileViewPreset>> {
+    return api.patch('/admin/collection/view-presets', payload)
+  }
+
+  /** 删除收件箱视图预设（id 走请求体） */
+  static async deleteCollectionViewPreset(id: string): Promise<ApiResponse> {
+    return api.delete('/admin/collection/view-presets', { data: { id } })
   }
 
   /** 获取收件箱文件列表 */

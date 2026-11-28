@@ -30,9 +30,18 @@ export function useUnifiedAdmin() {
   /** 后台删除文件 */
   const deleteAdminFile = (id: number) => FileService.deleteAdminFile(id)
 
-  /** 后台收件箱列表 */
-  const getAdminCollectionList = (params: { page: number; size: number; keyword?: string; status?: string }) =>
+  /** 后台收件箱列表（`health` 为健康度筛选） */
+  const getAdminCollectionList = (params: { page: number; size: number; keyword?: string; status?: string; health?: string }) =>
     CollectionService.getAdminCollectionList(params)
+
+  /** 收件箱健康度汇总（统计条） */
+  const getAdminCollectionSummary = () => CollectionService.getAdminCollectionSummary()
+
+  /** 收件箱视图预设：列出 / 保存 / 删除 */
+  const getCollectionViewPresets = () => CollectionService.getCollectionViewPresets()
+  const saveCollectionViewPreset = (payload: { id?: string; name: string; filters: Record<string, string> }) =>
+    CollectionService.saveCollectionViewPreset(payload)
+  const deleteCollectionViewPreset = (id: string) => CollectionService.deleteCollectionViewPreset(id)
 
   /** 后台收件箱文件列表 */
   const getAdminCollectionFiles = (collectionId: number) =>
@@ -41,9 +50,18 @@ export function useUnifiedAdmin() {
   /** 后台删除收件箱 */
   const deleteCollection = (collectionId: number) => CollectionService.deleteCollection(collectionId)
 
-  /** 后台统一房间列表（临时房间房间） */
-  const getAdminRoomList = (params: { page: number; size: number; keyword?: string; status?: string }) =>
+  /** 后台统一房间列表（临时房间房间；`health` 为健康度筛选） */
+  const getAdminRoomList = (params: { page: number; size: number; keyword?: string; status?: string; health?: string }) =>
     RoomService.getAdminRoomList(params)
+
+  /** 房间健康度汇总（统计条） */
+  const getAdminRoomSummary = () => RoomService.getAdminRoomSummary()
+
+  /** 房间视图预设：列出 / 保存 / 删除 */
+  const getRoomViewPresets = () => RoomService.getRoomViewPresets()
+  const saveRoomViewPreset = (payload: { id?: string; name: string; filters: Record<string, string> }) =>
+    RoomService.saveRoomViewPreset(payload)
+  const deleteRoomViewPreset = (id: string) => RoomService.deleteRoomViewPreset(id)
 
   /** 后台删除房间 */
   const deleteAdminRoom = (roomId: number) => RoomService.deleteAdminRoom(roomId)
@@ -94,9 +112,17 @@ export function useUnifiedAdmin() {
     getAdminFileDetail,
     deleteAdminFile,
     getAdminCollectionList,
+    getAdminCollectionSummary,
+    getCollectionViewPresets,
+    saveCollectionViewPreset,
+    deleteCollectionViewPreset,
     getAdminCollectionFiles,
     deleteCollection,
     getAdminRoomList,
+    getAdminRoomSummary,
+    getRoomViewPresets,
+    saveRoomViewPreset,
+    deleteRoomViewPreset,
     deleteAdminRoom,
     extendAdminFile,
     updateAdminFile,

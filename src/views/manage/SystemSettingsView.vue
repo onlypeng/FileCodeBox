@@ -28,6 +28,7 @@ import {
   PlusIcon,
   Trash2Icon
 } from 'lucide-vue-next'
+import CollapsiblePanel from '@/components/common/CollapsiblePanel.vue'
 import SettingNumberInput from '@/components/common/SettingNumberInput.vue'
 import SettingSwitch from '@/components/common/SettingSwitch.vue'
 import FormInput from '@/components/common/FormInput.vue'
@@ -57,6 +58,59 @@ const {
 
 /** 当前生效主题（本地优先，其次站点默认） */
 const themeId = computed(() => unref(injectedThemeId) ?? 'light')
+
+// ============ 分类抽屉的展开状态 ============
+//
+// 默认只展开第一个分组：这一页有 5 个分类、上百个控件，全展开等于没折叠。
+// 状态写进 localStorage，下次进来还是自己上次的视图；解析失败就回退默认，
+// 不让一个坏字符串把整页设置变成空白。
+const SETTINGS_OPEN_KEY = 'admin_settings_open_groups'
+const defaultOpenGroups = (): Record<string, boolean> => ({
+  siteInfo: true,
+  themeAdmin: false,
+  storage: false,
+  uploadShare: false,
+  accessProtect: false,
+})
+const openGroups = ref<Record<string, boolean>>(defaultOpenGroups())
+
+const loadOpenGroups = () => {
+  try {
+    const raw = localStorage.getItem(SETTINGS_OPEN_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object') {
+      // 只认识已知分组键：旧版本留下的多余键不该在这里复活
+      const next = defaultOpenGroups()
+      Object.keys(next).forEach((key) => {
+        if (typeof parsed[key] === 'boolean') next[key] = parsed[key]
+      })
+      openGroups.value = next
+    }
+  } catch {
+    // 坏数据 / 隐私模式：保持默认展开状态即可
+  }
+}
+
+watch(
+  openGroups,
+  (value) => {
+    try {
+      localStorage.setItem(SETTINGS_OPEN_KEY, JSON.stringify(value))
+    } catch {
+      // 隐私模式下写不进去，属于可接受降级
+    }
+  },
+  { deep: true }
+)
+
+const allGroupsOpen = computed(() => Object.values(openGroups.value).every(Boolean))
+const toggleAllGroups = () => {
+  const next = !allGroupsOpen.value
+  openGroups.value = Object.fromEntries(
+    Object.keys(openGroups.value).map((key) => [key, next])
+  )
+}
 
 /** 过期保存时间：选项（天/小时/分钟/永久），永久=过期后不自动清理 */
 const expiredRetentionOptions = computed(() => [
@@ -134,6 +188,7 @@ const removeTurnRow = (idx: number) => {
 watch(() => config.value.directTurnServers, () => initTurnRows())
 
 onMounted(() => {
+  loadOpenGroups()
   initTurnRows()
   void refreshConfig()
 })
@@ -148,9 +203,21 @@ const onThemeChange = async (event: Event) => {
 
 <template>
   <div class="p-6 h-screen overflow-y-auto custom-scrollbar">
-    <h2 class="text-2xl font-bold mb-6" :class="[isDarkMode ? 'text-white' : 'text-gray-800']">
-      {{ t('admin.settings.title') }}
-    </h2>
+    <div class="flex items-center justify-between gap-3 mb-6">
+      <h2 class="text-2xl font-bold" :class="[isDarkMode ? 'text-white' : 'text-gray-800']">
+        {{ t('admin.settings.title') }}
+      </h2>
+      <!-- 分类多时用于一次性通读（全部展开）或快速定位（全部收起） -->
+      <button
+        type="button"
+        data-test="toggle-all-groups"
+        @click="toggleAllGroups"
+        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors"
+        :class="[isDarkMode ? 'bg-gray-800 text-gray-200 hover:bg-gray-700' : 'bg-white text-gray-700 shadow-sm border border-gray-200 hover:bg-gray-50']"
+      >
+        {{ allGroupsOpen ? t('manage.settings.collapseAll') : t('manage.settings.expandAll') }}
+      </button>
+    </div>
 
     <!-- 加载中遮罩 -->
     <div v-if="isLoading" class="fixed inset-0 bg-black/20 flex items-center justify-center z-50"
@@ -163,25 +230,14 @@ const onThemeChange = async (event: Event) => {
 
     <div class="space-y-6">
       <!-- ========== 分组1：站点信息（全局生效） ========== -->
-      <section class="rounded-xl border p-5 space-y-4" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-3">
-            <div class="p-2 rounded-lg shrink-0" :class="[isDarkMode ? 'bg-indigo-900/40 text-indigo-400' : 'bg-indigo-100 text-indigo-600']">
-              <GlobeIcon class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
-                {{ t('manage.settings.group.siteInfo') }}
-              </h3>
-              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
-                {{ t('manage.settings.group.siteInfoDesc') }}
-              </p>
-            </div>
-          </div>
-          <span class="shrink-0 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">
-            {{ t('manage.settings.scope.global') }}
-          </span>
-        </div>
+      <CollapsiblePanel
+        v-model:open="openGroups.siteInfo"
+        :title="t('manage.settings.group.siteInfo')"
+        :desc="t('manage.settings.group.siteInfoDesc')"
+        :icon="GlobeIcon"
+        tone="indigo"
+        :badge="t('manage.settings.scope.global')"
+      >
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="space-y-2">
@@ -353,28 +409,17 @@ const onThemeChange = async (event: Event) => {
             {{ t('manage.settings.showAdminEntryHint') }}
           </p>
         </div>
-      </section>
+      </CollapsiblePanel>
 
       <!-- ========== 分组2：界面与后台（全局 + 后台管理） ========== -->
-      <section class="rounded-xl border p-5 space-y-4" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-3">
-            <div class="p-2 rounded-lg shrink-0" :class="[isDarkMode ? 'bg-purple-900/40 text-purple-400' : 'bg-purple-100 text-purple-600']">
-              <PaletteIcon class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
-                {{ t('manage.settings.group.themeAdmin') }}
-              </h3>
-              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
-                {{ t('manage.settings.group.themeAdminDesc') }}
-              </p>
-            </div>
-          </div>
-          <span class="shrink-0 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">
-            {{ t('manage.settings.scope.global') }} + {{ t('manage.settings.scope.admin') }}
-          </span>
-        </div>
+      <CollapsiblePanel
+        v-model:open="openGroups.themeAdmin"
+        :title="t('manage.settings.group.themeAdmin')"
+        :desc="t('manage.settings.group.themeAdminDesc')"
+        :icon="PaletteIcon"
+        tone="purple"
+        :badge="t('manage.settings.scope.global') + ' + ' + t('manage.settings.scope.admin')"
+      >
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="space-y-2">
@@ -433,28 +478,17 @@ const onThemeChange = async (event: Event) => {
                 : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
             ]"></textarea>
         </div>
-      </section>
+      </CollapsiblePanel>
 
       <!-- ========== 分组3：存储服务（全局） ========== -->
-      <section class="rounded-xl border p-5 space-y-4" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-3">
-            <div class="p-2 rounded-lg shrink-0" :class="[isDarkMode ? 'bg-sky-900/40 text-sky-400' : 'bg-sky-100 text-sky-600']">
-              <DatabaseIcon class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
-                {{ t('manage.settings.group.storage') }}
-              </h3>
-              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
-                {{ t('manage.settings.group.storageDesc') }}
-              </p>
-            </div>
-          </div>
-          <span class="shrink-0 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">
-            {{ t('manage.settings.scope.global') }}
-          </span>
-        </div>
+      <CollapsiblePanel
+        v-model:open="openGroups.storage"
+        :title="t('manage.settings.group.storage')"
+        :desc="t('manage.settings.group.storageDesc')"
+        :icon="DatabaseIcon"
+        tone="sky"
+        :badge="t('manage.settings.scope.global')"
+      >
 
         <div class="space-y-2">
           <label class="block text-sm font-medium" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-700']">
@@ -714,28 +748,17 @@ const onThemeChange = async (event: Event) => {
             />
           </div>
         </div>
-      </section>
+      </CollapsiblePanel>
 
       <!-- ========== 分组4：上传与分享限制（发送端生效） ========== -->
-      <section class="rounded-xl border p-5 space-y-4" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-3">
-            <div class="p-2 rounded-lg shrink-0" :class="[isDarkMode ? 'bg-amber-900/40 text-amber-400' : 'bg-amber-100 text-amber-600']">
-              <UploadCloudIcon class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
-                {{ t('manage.settings.group.uploadShare') }}
-              </h3>
-              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
-                {{ t('manage.settings.group.uploadShareDesc') }}
-              </p>
-            </div>
-          </div>
-          <span class="shrink-0 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">
-            {{ t('manage.settings.scope.send') }}
-          </span>
-        </div>
+      <CollapsiblePanel
+        v-model:open="openGroups.uploadShare"
+        :title="t('manage.settings.group.uploadShare')"
+        :desc="t('manage.settings.group.uploadShareDesc')"
+        :icon="UploadCloudIcon"
+        tone="amber"
+        :badge="t('manage.settings.scope.send')"
+      >
 
         <div class="space-y-5">
           <!-- 子分组：上传限制（文件分享与收件箱投递共用） -->
@@ -1186,28 +1209,17 @@ const onThemeChange = async (event: Event) => {
             </div>
           </div>
         </div>
-      </section>
+      </CollapsiblePanel>
 
       <!-- ========== 分组5：访问保护（取件/访问生效） ========== -->
-      <section class="rounded-xl border p-5 space-y-4" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-3">
-            <div class="p-2 rounded-lg shrink-0" :class="[isDarkMode ? 'bg-red-900/40 text-red-400' : 'bg-red-100 text-red-500']">
-              <ShieldIcon class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
-                {{ t('manage.settings.group.accessProtect') }}
-              </h3>
-              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
-                {{ t('manage.settings.group.accessProtectDesc') }}
-              </p>
-            </div>
-          </div>
-          <span class="shrink-0 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">
-            {{ t('manage.settings.scope.access') }}
-          </span>
-        </div>
+      <CollapsiblePanel
+        v-model:open="openGroups.accessProtect"
+        :title="t('manage.settings.group.accessProtect')"
+        :desc="t('manage.settings.group.accessProtectDesc')"
+        :icon="ShieldIcon"
+        tone="red"
+        :badge="t('manage.settings.scope.access')"
+      >
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <SettingNumberInput
@@ -1222,7 +1234,7 @@ const onThemeChange = async (event: Event) => {
             :suffix="t('common.times')"
           />
         </div>
-      </section>
+      </CollapsiblePanel>
 
 
       <!-- 保存按钮 -->

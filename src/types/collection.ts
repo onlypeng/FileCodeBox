@@ -21,6 +21,8 @@
  */
 // 收件箱相关类型定义 - expire_style 模式
 
+import type { HealthSeverity } from './file'
+
 /** 创建收件箱请求 */
 export interface CreateCollectionRequest {
   title: string
@@ -240,6 +242,71 @@ export interface AdminCollectionItem {
   delivery_count?: number
   /** 已用投递次数 */
   delivery_used_count?: number
+  /** 创建者昵称（详情页展示，治理垃圾箱时的线索） */
+  creator_name?: string
+  /** 创建者 IP（详情页展示，不进列表列） */
+  creator_ip?: string
+  /** 由后端给出的生命周期状态 */
+  status?: 'active' | 'expired'
+  /** 健康度状态：互斥 */
+  health_state?: AdminCollectionHealthState
+  /** 健康等级，决定徽章颜色 */
+  health_severity?: HealthSeverity
+  /** 需要关注的具体原因（可多个） */
+  health_reasons?: AdminCollectionHealthReason[]
+}
+
+/** 收件箱的生命周期状态：互斥 */
+export type AdminCollectionHealthState = 'active' | 'expired' | 'permanent'
+
+/**
+ * 收件箱健康度原因：可同时命中多个。
+ *
+ * 三个 `*_expired` 是收件箱特有的：整箱 / 投递码 / 取件码是**三个独立过期点**，
+ * 整箱还有效时投递码可能已经过期（收不到新件），取件码过期则已有文件取不走。
+ */
+export type AdminCollectionHealthReason =
+  | 'expired'
+  | 'expires_soon'
+  | 'delivery_expired'
+  | 'retrieve_expired'
+  /** 已满（file_count >= max_files），依赖计数，只进徽章不进筛选 */
+  | 'full'
+  /** 建箱超过一天仍一件未收 */
+  | 'empty'
+  | 'permanent'
+
+/** 收件箱健康度筛选值，必须与后端 `COLLECTION_HEALTH_FILTERS` 一致 */
+export type AdminCollectionHealthFilter =
+  | 'all'
+  | 'attention'
+  | 'danger'
+  | 'warning'
+  | 'expired'
+  | 'expires_soon'
+  | 'delivery_expired'
+  | 'retrieve_expired'
+  | 'permanent'
+  | 'healthy'
+
+/** 收件箱健康度汇总（统计条用，全站口径） */
+export interface AdminCollectionHealthSummary {
+  total: number
+  active_count: number
+  expired_count: number
+  total_files: number
+  health_attention_count: number
+  health_danger_count: number
+  health_warning_count: number
+  health_info_count: number
+  healthy_count: number
+  permanent_count: number
+  expiring_soon_count: number
+  delivery_expired_count: number
+  retrieve_expired_count: number
+  /** 满箱数（依赖计数，不参与筛选） */
+  full_count: number
+  empty_count: number
 }
 
 /** 更新收件箱配置请求（收件箱过期时间不可更改） */

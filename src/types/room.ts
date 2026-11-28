@@ -13,6 +13,8 @@
 
 // 后台统一房间管理类型定义（临时房间房间）
 
+import type { HealthSeverity } from './file'
+
 /** 后台管理-统一房间列表项 */
 export interface AdminRoomItem {
   id: number
@@ -35,10 +37,66 @@ export interface AdminRoomItem {
   message_count?: number
   /** 房间缓存文件数 */
   cached_count?: number
+  /** 房间类型（direct 等）；详情页展示用 */
+  mode?: string
+  /** 创建者 IP（后台治理用，列表不展示） */
+  creator_ip?: string
+  /** 由后端给出的生命周期状态（前端不再本地判定过期） */
+  status?: 'active' | 'expired'
+  /** 健康度状态：互斥，对应后端 `_derive_room_health` 的 state */
+  health_state?: AdminRoomHealthState
+  /** 健康等级，决定徽章颜色 */
+  health_severity?: HealthSeverity
+  /** 需要关注的具体原因（可多个） */
+  health_reasons?: AdminRoomHealthReason[]
   /** 前端展示：创建时间 */
   displayCreatedAt?: string
   /** 前端展示：过期时间 */
   displayExpiredAt?: string
+}
+
+/** 房间的生命周期状态：互斥 */
+export type AdminRoomHealthState = 'active' | 'expired' | 'permanent'
+
+/** 房间健康度原因：可同时命中多个 */
+export type AdminRoomHealthReason =
+  | 'expired'
+  | 'expires_soon'
+  | 'exhausting'
+  | 'permanent'
+  /** 建了房间但从没用过（超过一天无消息、无缓存），只进徽章不进筛选 */
+  | 'empty'
+
+/** 房间健康度筛选值，必须与后端 `ROOM_HEALTH_FILTERS` 一致 */
+export type AdminRoomHealthFilter =
+  | 'all'
+  | 'attention'
+  | 'danger'
+  | 'warning'
+  | 'expired'
+  | 'expires_soon'
+  | 'exhausting'
+  | 'permanent'
+  | 'healthy'
+
+/** 房间健康度汇总（统计条用，全站口径） */
+export interface AdminRoomHealthSummary {
+  total: number
+  active_count: number
+  expired_count: number
+  total_messages: number
+  total_cached: number
+  /** 有消息或缓存落库的房间数（"会留下痕迹"的房间） */
+  persisting_count: number
+  health_attention_count: number
+  health_danger_count: number
+  health_warning_count: number
+  health_info_count: number
+  healthy_count: number
+  permanent_count: number
+  expiring_soon_count: number
+  exhausting_count: number
+  empty_count: number
 }
 
 export interface AdminRoomListResponse {

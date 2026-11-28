@@ -8,17 +8,43 @@
  */
 import api from './client'
 import type { ApiResponse } from '@/types'
-import type { AdminRoomListResponse } from '@/types/room'
+import type { AdminRoomHealthSummary, AdminRoomListResponse } from '@/types/room'
+import type { FileViewPreset, FileViewPresetListResponse } from '@/types/file'
 
 export class RoomService {
-  /** 后台：统一房间列表（临时房间房间） */
+  /** 后台：统一房间列表（临时房间房间；`health` 为健康度筛选） */
   static async getAdminRoomList(params: {
     page: number
     size: number
     keyword?: string
     status?: string
+    health?: string
   }): Promise<ApiResponse<AdminRoomListResponse>> {
     return api.get('/admin/room/list', { params })
+  }
+
+  /** 后台：房间健康度汇总（全站口径，统计条用） */
+  static async getAdminRoomSummary(): Promise<ApiResponse<AdminRoomHealthSummary>> {
+    return api.get('/admin/room/summary')
+  }
+
+  /** 后台：房间列表视图预设 */
+  static async getRoomViewPresets(): Promise<ApiResponse<FileViewPresetListResponse>> {
+    return api.get('/admin/room/view-presets')
+  }
+
+  /** 后台：保存房间视图预设（`id` 为空 = 新建；同名合并） */
+  static async saveRoomViewPreset(payload: {
+    id?: string
+    name: string
+    filters: Record<string, string>
+  }): Promise<ApiResponse<FileViewPreset>> {
+    return api.patch('/admin/room/view-presets', payload)
+  }
+
+  /** 后台：删除房间视图预设（id 走请求体） */
+  static async deleteRoomViewPreset(id: string): Promise<ApiResponse> {
+    return api.delete('/admin/room/view-presets', { data: { id } })
   }
 
   /** 后台：删除房间 */

@@ -77,6 +77,13 @@ export type FileHealthState = 'active' | 'expired' | 'permanent' | 'storage_inco
 /** 健康等级：reasons 里的最高级别 */
 export type FileHealthSeverity = 'danger' | 'warning' | 'info' | 'success'
 
+/**
+ * 健康等级的通用别名：收件箱与房间复用同一套派生模型（`danger/warning/info/success`），
+ * 只是 reasons 的取值域不同。用别名而不是各自重写一份，是为了让徽章配色/排序规则
+ * 在三个列表里只能有一处定义。
+ */
+export type HealthSeverity = FileHealthSeverity
+
 /** 健康度原因：同一条分享可以同时命中多个 */
 export type FileHealthReason =
   | 'expired'

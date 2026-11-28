@@ -47,8 +47,11 @@
     <template v-else>
 
     <!-- ============ 文件分组 ============ -->
-    <section class="space-y-6">
-      <GroupHeader :icon="FilesIcon" :title="t('admin.dashboard.fileGroup')" :desc="t('admin.dashboard.groupFilesDesc')" tone="indigo" />
+    <CollapsiblePanel v-model:open="openGroups.files">
+      <template #header>
+        <GroupHeader :icon="FilesIcon" :title="t('admin.dashboard.fileGroup')" :desc="t('admin.dashboard.groupFilesDesc')" tone="indigo" />
+      </template>
+      <div class="space-y-6">
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatCard
@@ -315,11 +318,15 @@
           </div>
         </section>
       </div>
-    </section>
+      </div>
+    </CollapsiblePanel>
 
     <!-- ============ 收件箱分组 ============ -->
-    <section class="mt-8 space-y-6">
-      <GroupHeader :icon="InboxIcon" :title="t('admin.dashboard.inboxGroup')" :desc="t('admin.dashboard.groupInboxDesc')" tone="pink" />
+    <CollapsiblePanel v-model:open="openGroups.inbox" class="mt-6">
+      <template #header>
+        <GroupHeader :icon="InboxIcon" :title="t('admin.dashboard.inboxGroup')" :desc="t('admin.dashboard.groupInboxDesc')" tone="pink" />
+      </template>
+      <div class="space-y-6">
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatCard
@@ -475,11 +482,15 @@
           </div>
         </section>
       </div>
-    </section>
+      </div>
+    </CollapsiblePanel>
 
     <!-- ============ 直传房间分组 ============ -->
-    <section class="mt-8 space-y-6">
-      <GroupHeader :icon="ArrowLeftRightIcon" :title="t('admin.dashboard.directGroup')" :desc="t('admin.dashboard.groupDirectDesc')" tone="cyan" />
+    <CollapsiblePanel v-model:open="openGroups.direct" class="mt-6">
+      <template #header>
+        <GroupHeader :icon="ArrowLeftRightIcon" :title="t('admin.dashboard.directGroup')" :desc="t('admin.dashboard.groupDirectDesc')" tone="cyan" />
+      </template>
+      <div class="space-y-6">
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatCard
@@ -505,7 +516,8 @@
           </template>
         </StatCard>
       </div>
-    </section>
+      </div>
+    </CollapsiblePanel>
 
     </template>
   </div>
@@ -524,7 +536,7 @@
  * 不引图表库：占比条用 CSS 宽度即可表达；最近分享默认只显示 5 条保持首屏紧凑；
  * 不自动轮询，数据由 useDashboardStats 在进入页面/手动刷新时拉取。
  */
-import { computed, defineComponent, h, onMounted, ref } from 'vue'
+import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import type { Component, PropType } from 'vue'
 import {
   ActivityIcon,
@@ -542,6 +554,7 @@ import {
 } from 'lucide-vue-next'
 import StatCard from '@/components/common/StatCard.vue'
 import ThemeDropdown from '@/components/common/ThemeDropdown.vue'
+import CollapsiblePanel from '@/components/common/CollapsiblePanel.vue'
 import { useDashboardStats, useInjectedDarkMode } from '@/composables'
 import { useI18n } from 'vue-i18n'
 import { formatFileSize, formatTimestamp } from '@/utils/common'
@@ -549,6 +562,36 @@ import { formatFileSize, formatTimestamp } from '@/utils/common'
 const isDarkMode = useInjectedDarkMode()
 const { t } = useI18n()
 const { dashboardData, isLoading, loadError, fetchDashboardData } = useDashboardStats()
+
+// ============ 分组抽屉的展开状态 ============
+//
+// 三组（文件 / 收件箱 / 直传房间）各自 2~4 个面板，全展开要滚两屏；
+// 默认只展开第一组，其余按需点开。状态持久化到 localStorage：
+// 管理员若习惯先看房间，下次进来不用每次都点。
+// 与设置页一致：坏数据回退默认，绝不因为一个字符串解析失败把页面搞空。
+const DASHBOARD_OPEN_KEY = 'admin_dashboard_open_groups'
+const defaultOpenGroups = (): Record<string, boolean> => ({
+  files: true,
+  inbox: false,
+  direct: false,
+})
+const openGroups = ref<Record<string, boolean>>(defaultOpenGroups())
+
+const loadOpenGroups = () => {
+  try {
+    const raw = localStorage.getItem(DASHBOARD_OPEN_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return
+    const next = defaultOpenGroups()
+    Object.keys(next).forEach((key) => {
+      if (typeof parsed[key] === 'boolean') next[key] = parsed[key]
+    })
+    openGroups.value = next
+  } catch {
+    // 隐私模式 / 坏数据：保持默认
+  }
+}
 
 /** 最近分享显示条数：默认 5 条（紧凑），可切换 10 条查看全部 */
 const recentFilesLimit = ref(5)
@@ -715,6 +758,19 @@ const PolicyRow = defineComponent({
 })
 
 onMounted(() => {
+  loadOpenGroups()
   void fetchDashboardData()
 })
+
+watch(
+  openGroups,
+  (value) => {
+    try {
+      localStorage.setItem(DASHBOARD_OPEN_KEY, JSON.stringify(value))
+    } catch {
+      // 隐私模式下写不进去，属于可接受降级
+    }
+  },
+  { deep: true }
+)
 </script>
