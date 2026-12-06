@@ -7,7 +7,7 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { DirectService } from '@/services/direct'
+import { DirectService } from '@/services'
 import { useDirectStore } from '@/stores/directStore'
 import { buildAbsoluteUrl } from '@/utils/share-url'
 import type { RoomCacheFile } from '@/types/direct'
@@ -97,6 +97,22 @@ export function useRoomCacheFiles(ctx: RoomCacheContext) {
     (item.download_url && buildAbsoluteUrl(item.download_url)) ||
     DirectService.cacheFileDownloadUrl(ctx.roomCode(), item.transfer_id)
 
+  /**
+   * 取一条最新的签名下载直链（列表里的链接可能已超过服务端 30 分钟有效期）。
+   * 失败返回空串，调用方回退到原链接。
+   */
+  const freshDownloadUrl = async (transferId: string): Promise<string> => {
+    try {
+      const res = await DirectService.getCacheDownloadLink(ctx.roomCode(), transferId)
+      if (res.code === 200 && res.detail?.download_url) {
+        return buildAbsoluteUrl(res.detail.download_url)
+      }
+    } catch {
+      // 换链接失败（例如文件未落盘）→ 由调用方用原链接继续
+    }
+    return ''
+  }
+
   /** 剩余有效期文案；未设置到期时间时表示跟随房间 */
   const expireText = (item: RoomCacheFile): string => {
     if (!item.expires_at) return t('direct.cache.followRoom')
@@ -122,6 +138,7 @@ export function useRoomCacheFiles(ctx: RoomCacheContext) {
     upload,
     remove,
     downloadUrl,
+    freshDownloadUrl,
     expireText,
     isMine,
   }

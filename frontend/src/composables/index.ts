@@ -5,6 +5,17 @@
  *
  * 刻意不做：不聚合类型、不为未登记项兜底——漏登记在编译期就报错，好过运行时静默缺失。
  */
+// 接收流程的纯函数与工厂（房间页按分层要求从 barrel 导入，不深入子目录）
+export {
+  createReceiveFlow,
+  resolveSource,
+  readPromptLateDownload,
+  writePromptLateDownload,
+  hasPromptedCacheFile,
+  markPromptedCacheFile,
+  clearPromptedCacheFiles,
+} from './direct/receiveFlow'
+
 export { useAdminLogin } from './useAdminLogin'
 export { useAppShell } from './useAppShell'
 export { useClipboard } from './useClipboard'

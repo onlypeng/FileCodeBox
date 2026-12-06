@@ -9,13 +9,14 @@
  */
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AuthService } from '@/services'
+import { useAdminLogin } from '@/composables'
 import { useAdminStore } from '@/stores/adminStore'
 import { useAlertStore } from '@/stores/alertStore'
 
 const { t } = useI18n()
 const adminStore = useAdminStore()
 const alertStore = useAlertStore()
+const { changePassword } = useAdminLogin()
 
 const password = ref('')
 const confirmPassword = ref('')
@@ -37,7 +38,7 @@ const submit = async () => {
 
   isSaving.value = true
   try {
-    const res = await AuthService.changePassword(password.value)
+    const res = await changePassword(password.value)
     if (res.code !== 200) {
       throw new Error(res.message || t('manage.forcePasswordChange.failed'))
     }

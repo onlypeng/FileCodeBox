@@ -1126,15 +1126,9 @@ import SettingSwitch from '@/components/common/SettingSwitch.vue'
 import ThemeDropdown from '@/components/common/ThemeDropdown.vue'
 import { useDirectStore } from '@/stores/directStore'
 import { useConfigStore } from '@/stores/configStore'
-import { useDirectConnection, useRoomCacheFiles } from '@/composables'
-import { useAlertStore } from '@/stores/alertStore'
-import { useFileDataStore } from '@/stores/fileData'
-import { STORAGE_KEYS } from '@/constants'
-import { buildAbsoluteUrl, buildAppUrl } from '@/utils/share-url'
-import { DirectService } from '@/services'
-import { downloadBlob } from '@/utils/download-action'
-import { streamResponseToOpfs, fileFromOpfs, supportsOpfs } from '@/utils/direct-stream'
 import {
+  useDirectConnection,
+  useRoomCacheFiles,
   createReceiveFlow,
   resolveSource,
   readPromptLateDownload,
@@ -1142,7 +1136,13 @@ import {
   hasPromptedCacheFile,
   markPromptedCacheFile,
   clearPromptedCacheFiles,
-} from '@/composables/direct/receiveFlow'
+} from '@/composables'
+import { useAlertStore } from '@/stores/alertStore'
+import { useFileDataStore } from '@/stores/fileData'
+import { STORAGE_KEYS } from '@/constants'
+import { buildAbsoluteUrl, buildAppUrl } from '@/utils/share-url'
+import { downloadBlob, openDownloadInNewTab } from '@/utils/download-action'
+import { streamResponseToOpfs, fileFromOpfs, supportsOpfs } from '@/utils/direct-stream'
 import { useConfirmStore } from '@/stores/confirmStore'
 import { readPreference, writePreference } from '@/utils/preference-storage'
 import type { DirectChatItem, RoomCacheRow } from '@/types/direct'
@@ -2550,7 +2550,7 @@ async function fallbackToCacheOrServer(transferId: string) {
 
   if (cf.server_cached) {
     // 无可用成员但服务器有缓存：直接下载
-    window.open(cache.downloadUrl(cf), '_blank')
+    openDownloadInNewTab(cache.downloadUrl(cf))
     alertStore.showAlert(t('direct.cache.fallbackDownload'), 'info')
   }
 }
@@ -2833,14 +2833,8 @@ async function downloadAndHoldFile(
   // 先换一条新签名链接：列表里那条可能已超过 30 分钟有效期，
   // 直接用会报"下载链接无效或已过期，请重新打开缓存文件列表"
   let url = cache.downloadUrl(entry as never)
-  try {
-    const res = await DirectService.getCacheDownloadLink(roomCode.value, entry.transfer_id)
-    if (res.code === 200 && res.detail?.download_url) {
-      url = buildAbsoluteUrl(res.detail.download_url)
-    }
-  } catch {
-    // 换链接失败（例如文件未落盘）→ 继续用原链接尝试
-  }
+  const refreshed = await cache.freshDownloadUrl(entry.transfer_id)
+  if (refreshed) url = refreshed
 
   const entryMeta = {
     transfer_id: entry.transfer_id,
@@ -2849,7 +2843,7 @@ async function downloadAndHoldFile(
     sender: meta?.sender,
     ts: meta?.ts,
   }
-  // 记录本函数是否已经把文件交出去过。catch 里据此决定要不要再 window.open：
+  // 记录本函数是否已经把文件交出去过。catch 里据此决定要不要再开直链下载：
   // saveAs 成功后若后续步骤（如 notifyCacheReady）抛错，旧实现会再开一次直链，
   // 那同样会造成「点一下下载两遍」。
   let saved = false
@@ -2879,7 +2873,7 @@ async function downloadAndHoldFile(
     connection.notifyCacheReady(entry.transfer_id, entry.file_name, entry.file_size)
   } catch {
     // 只有一次都没交付成功才退回浏览器直接下载，至少保证用户能拿到文件
-    if (!saved) window.open(url, '_blank')
+    if (!saved) openDownloadInNewTab(url)
   }
 }
 

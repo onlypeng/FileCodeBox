@@ -56,9 +56,14 @@ export function useAdminLogin() {
     }
   }
 
+  /** 修改管理员口令（强制改密弹窗走这里，避免组件直接依赖 AuthService） */
+  const changePassword = (newPassword: string, currentPassword?: string) =>
+    AuthService.changePassword(newPassword, currentPassword)
+
   return {
     password,
     isLoading,
-    handleSubmit
+    handleSubmit,
+    changePassword
   }
 }

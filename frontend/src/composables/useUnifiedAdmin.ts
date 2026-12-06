@@ -2,7 +2,7 @@
  * 后台统一管理 composable
  * 封装文件/收件箱/房间的后台管理服务调用，供管理视图使用，避免视图直接依赖 services
  */
-import { FileService, CollectionService, RoomService, LocalFileService } from '@/services'
+import { FileService, CollectionService, RoomService, LocalFileService, AuditService } from '@/services'
 
 export function useUnifiedAdmin() {
   /** 后台文件列表 */
@@ -100,6 +100,21 @@ export function useUnifiedAdmin() {
   const saveAdminRoomExpire = (roomId: number, expireStyle: string, expireValue: number) =>
     RoomService.saveAdminRoomExpire(roomId, expireStyle, expireValue)
 
+  /** 后台审计日志查询（按时间倒序） */
+  const listAuditLogs = (params: {
+    page: number
+    size: number
+    action?: string
+    target_id?: string
+    result?: string
+  }) => AuditService.list(params)
+
+  /** 后台查看指定房间的缓存文件 */
+  const getAdminRoomCacheFiles = (roomId: number) => RoomService.getAdminRoomCacheFiles(roomId)
+
+  /** 后台强制删除任意房间缓存文件 */
+  const deleteAdminRoomCacheFile = (fileId: number) => RoomService.deleteAdminRoomCacheFile(fileId)
+
   return {
     getAdminFileList,
     getAdminFileSummary,
@@ -132,5 +147,8 @@ export function useUnifiedAdmin() {
     extendAdminRoom,
     updateAdminRoom,
     saveAdminRoomExpire,
+    listAuditLogs,
+    getAdminRoomCacheFiles,
+    deleteAdminRoomCacheFile,
   }
 }

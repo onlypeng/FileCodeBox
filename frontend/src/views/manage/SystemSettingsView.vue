@@ -36,10 +36,9 @@ import SettingSwitch from '@/components/common/SettingSwitch.vue'
 import FormInput from '@/components/common/FormInput.vue'
 import ThemeDropdown from '@/components/common/ThemeDropdown.vue'
 import ExpirationSelector from '@/components/common/ExpirationSelector.vue'
-import { useSystemConfig } from '@/composables'
-import { ConfigService } from '@/services'
+import { useSystemConfig, useClipboard } from '@/composables'
 import { useAlertStore } from '@/stores/alertStore'
-import { useClipboard } from '@/composables/useClipboard'
+import { buildAbsoluteUrl } from '@/utils/share-url'
 import type { ThemeDefinition, ThemeId } from '@/theme'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
@@ -59,7 +58,9 @@ const {
   refreshConfig,
   submitConfig,
   toggleConfigFlag,
-  updateConfig
+  updateConfig,
+  generateMcpToken: generateTokenRequest,
+  revokeMcpToken: revokeTokenRequest
 } = useSystemConfig()
 
 /** 当前生效主题（本地优先，其次站点默认） */
@@ -95,7 +96,7 @@ const mcpTokenConfigured = computed(() => {
 const generateMcpToken = async () => {
   mcpTokenBusy.value = true
   try {
-    const resp = await ConfigService.generateMcpToken()
+    const resp = await generateTokenRequest()
     mcpPlainToken.value = resp.detail?.token || ''
     // 生成后本地标记为"已配置"，保存表单时哈希占位符会被服务端忽略
     config.value.mcpAccessTokenHash = '******'
@@ -110,7 +111,7 @@ const generateMcpToken = async () => {
 const revokeMcpToken = async () => {
   mcpTokenBusy.value = true
   try {
-    await ConfigService.revokeMcpToken()
+    await revokeTokenRequest()
     mcpPlainToken.value = ''
     config.value.mcpAccessTokenHash = ''
     alertStore.showAlert(t('manage.settings.mcpTokenRevoked'), 'success')
@@ -125,8 +126,8 @@ const copyMcpToken = async () => {
   if (mcpPlainToken.value) await copy(mcpPlainToken.value)
 }
 
-/** MCP 端点：部署在子路径时以当前 origin 为准 */
-const mcpEndpoint = computed(() => `${window.location.origin}/mcp`)
+/** MCP 端点：走统一 URL helper，兼容 API 独立域名与子路径部署 */
+const mcpEndpoint = computed(() => buildAbsoluteUrl('/mcp'))
 
 /** 客户端配置示例：把端点与当前令牌拼成可直接粘贴的 JSON */
 const mcpClientSnippet = computed(() => {

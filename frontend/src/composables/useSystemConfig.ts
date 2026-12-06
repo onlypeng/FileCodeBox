@@ -129,6 +129,12 @@ export function useSystemConfig() {
     }
   }
 
+  /** 生成 MCP 独立接入口令（明文仅本次返回，服务端只存哈希） */
+  const generateMcpToken = () => ConfigService.generateMcpToken()
+
+  /** 撤销 MCP 独立接入口令（所有已分发 Bearer Token 立即失效） */
+  const revokeMcpToken = () => ConfigService.revokeMcpToken()
+
   const toggleConfigFlag = (key: ConfigFlagKey) => {
     config.value[key] = config.value[key] === 1 ? 0 : 1
   }
@@ -192,6 +198,8 @@ export function useSystemConfig() {
     refreshConfig,
     submitConfig,
     toggleConfigFlag,
+    generateMcpToken,
+    revokeMcpToken,
     initConfig,
     getStoredConfig,
     saveConfigToStorage

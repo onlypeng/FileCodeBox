@@ -10,6 +10,10 @@ import api from './client'
 import type { ApiResponse } from '@/types'
 import type { AdminRoomHealthSummary, AdminRoomListResponse } from '@/types/room'
 import type { FileViewPreset, FileViewPresetListResponse } from '@/types/file'
+import type { AdminRoomCacheFilesResponse } from '@/types/admin'
+
+// 缓存条目类型下沉到 @/types/admin 供视图声明 ref；这里 re-export 保持既有对外导出
+export type { AdminRoomCacheFile, AdminRoomCacheFilesResponse } from '@/types/admin'
 
 export class RoomService {
   /** 后台：统一房间列表（临时房间房间；`health` 为健康度筛选） */
@@ -82,22 +86,3 @@ export class RoomService {
   }
 }
 
-/** 后台视角的房间缓存文件条目 */
-export interface AdminRoomCacheFile {
-  id: number
-  transfer_id: string
-  file_name: string
-  file_size: number
-  uploader_name: string
-  /** 是否已落盘到服务器磁盘（可强制清理以释放空间） */
-  server_cached: boolean
-  expires_at: string | null
-  cached_at: string | null
-  /** 带短期签名的下载直链（仅落盘文件有） */
-  download_url: string
-}
-
-export interface AdminRoomCacheFilesResponse {
-  room_code: string
-  files: AdminRoomCacheFile[]
-}

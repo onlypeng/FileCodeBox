@@ -1447,7 +1447,7 @@ import {
 } from 'lucide-vue-next'
 import { useUnifiedAdmin, useClipboard } from '@/composables'
 import { useAlertStore } from '@/stores/alertStore'
-import { RoomService, AuditService, type AuditLogItem, type AdminRoomCacheFile } from '@/services'
+import type { AuditLogItem, AdminRoomCacheFile } from '@/types/admin'
 import { useConfirmStore } from '@/stores/confirmStore'
 import { useConfigStore } from '@/stores/configStore'
 import ThemeDropdown from '@/components/common/ThemeDropdown.vue'
@@ -2605,7 +2605,7 @@ const auditActionLabel = (action: string) => {
 
 const loadAudit = async () => {
   try {
-    const res = await AuditService.list({
+    const res = await adminApi.listAuditLogs({
       page: auditParams.value.page,
       size: auditParams.value.size,
       target_id: auditParams.value.target_id || undefined,
@@ -2662,7 +2662,7 @@ const openRoomCache = async (room: AdminRoomItem | null) => {
   roomCacheLoading.value = true
   roomCacheFiles.value = []
   try {
-    const res = await RoomService.getAdminRoomCacheFiles(room.id)
+    const res = await adminApi.getAdminRoomCacheFiles(room.id)
     if (res.code === 200 && Array.isArray(res.detail?.files)) {
       roomCacheFiles.value = res.detail.files
     }
@@ -2675,7 +2675,7 @@ const openRoomCache = async (room: AdminRoomItem | null) => {
 
 const removeRoomCacheFile = async (file: AdminRoomCacheFile) => {
   try {
-    const res = await RoomService.deleteAdminRoomCacheFile(file.id)
+    const res = await adminApi.deleteAdminRoomCacheFile(file.id)
     if (res.code === 200) {
       roomCacheFiles.value = roomCacheFiles.value.filter((f) => f.id !== file.id)
       alertStore.showAlert(t('admin.unifiedManage.roomCacheDeleted'), 'success')

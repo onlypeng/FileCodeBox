@@ -38,6 +38,15 @@ export function downloadBlob(blob: Blob, filename: string) {
 }
 
 /**
+ * 用浏览器新标签打开直链下载（window.open 只允许出现在本工具内）。
+ * 用于服务端签名的缓存直链这类"交给浏览器接管"的下载场景；
+ * 与 downloadFile 的 fetch+blob 路线互补：后者用于需要错误捕获/完整性校验的下载。
+ */
+export function openDownloadInNewTab(url: string) {
+  window.open(url, '_blank')
+}
+
+/**
  * 通过 fetch + blob 下载文件（替代 window.open）
  * - 后端返回错误时能捕获并通过 toast 提示
  * - 校验 Content-Type 防止下载到错误页面/HTML

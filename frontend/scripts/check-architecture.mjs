@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { globSync } from 'glob'
 
-const rootDir = new URL('..', import.meta.url).pathname
+// 必须用 fileURLToPath：Windows 上 URL.pathname 会得到 "/D:/..." 这种带前导斜杠的
+// 路径，传给 glob 的 cwd 后匹配不到任何文件，检查会静默"通过"（假阳性）。
+const rootDir = fileURLToPath(new URL('..', import.meta.url))
 const srcDir = join(rootDir, 'src')
 
 const rules = [
@@ -231,7 +234,9 @@ for (const rule of rules) {
   )
 
   for (const file of files) {
-    const relativeFile = relative(rootDir, file)
+    // 统一成正斜杠：Windows 上 relative() 返回 "src\utils\x.ts"，
+    // 而 ignoreFiles 的白名单全是正斜杠正则，不归一化会让白名单整体失效。
+    const relativeFile = relative(rootDir, file).split('\\').join('/')
     if (rule.ignoreFiles?.some((pattern) => pattern.test(relativeFile))) {
       continue
     }
