@@ -1,6 +1,6 @@
 # Introduction
 
-FileCodeBox (驿码) is an anonymous, passcode-based sharing tool built with
+FileCodeBox (驿码) is an anonymous, pickup-code-based sharing tool built with
 **FastAPI + Vue3**: no sign-up, just enter a pickup code and collect the file — like
 picking up a parcel from a locker. Beyond plain text/file sharing it ships an inbox
 (a drop box), cross-device chat, and WebRTC peer-to-peer transfer.

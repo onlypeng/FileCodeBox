@@ -10,7 +10,7 @@
 | `GET /health` | 健康检查 / 版本探针 | 无 |
 | `GET /api/v1/config` | 公共配置 + 能力与上限描述 | 无 |
 | `POST /` | 旧版公共配置（前端首屏在用，保持兼容） | 无 |
-| `POST /mcp` | MCP 接入（见 [MCP 接入](/guide/mcp)） | 需管理员口令 |
+| `POST /mcp` | MCP 接入（见 [MCP 接入](/guide/mcp)） | 独立口令或管理员令牌 |
 
 ::: warning 只读且无敏感信息
 三个公开端点都不会返回密钥类配置。TURN 凭据只公开 `urls`，账号密码仅在加入实时房间后

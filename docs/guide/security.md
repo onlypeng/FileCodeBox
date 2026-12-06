@@ -38,14 +38,14 @@ FileCodeBox 的默认管理员密码是 `FileCodeBox2023`。**在生产环境中
 
 ### 隐藏管理入口
 
-默认情况下，管理面板入口是隐藏的。您可以通过 `showAdminAddr` 配置控制是否在首页显示管理入口：
+默认情况下，首页底部显示「进入后台」入口。您可以通过 `showAdminEntry` 配置控制是否显示：
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
-| `showAdminAddr` | int | `0` | 是否显示管理入口（1=显示，0=隐藏） |
+| `showAdminEntry` | int | `1` | 首页底部是否显示「进入后台」入口（1=显示，0=隐藏）。只隐藏入口，不改变鉴权：知道地址仍可直接访问登录页 |
 
 ::: tip 建议
-在公开服务中，建议保持 `showAdminAddr` 为 `0`，通过直接访问 `/admin` 路径进入管理面板。
+在公开服务中，建议将 `showAdminEntry` 设为 `0`，通过直接访问 `/admin` 路径进入管理面板。
 :::
 
 ### 管理 Token 存储（localStorage）
@@ -375,7 +375,7 @@ your-domain.com {
 部署 FileCodeBox 前，请确认以下安全配置：
 
 - [ ] 已修改默认管理员密码 `admin_token`
-- [ ] 已隐藏管理入口 `showAdminAddr: 0`
+- [ ] 已隐藏管理入口 `showAdminEntry: 0`
 - [ ] 已配置合适的上传频率限制
 - [ ] 已配置错误次数限制防止暴力破解
 - [ ] 已设置合理的文件大小限制
@@ -391,7 +391,7 @@ your-domain.com {
 ```python
 {
     "admin_token": "your-very-secure-password",
-    "showAdminAddr": 0,
+    "showAdminEntry": 0,
     "uploadSize": 10485760,           # 10MB
     "uploadMinute": 1,
     "uploadRateLimitCount": 5,
@@ -410,7 +410,7 @@ your-domain.com {
 ```python
 {
     "admin_token": "internal-secure-password",
-    "showAdminAddr": 1,
+    "showAdminEntry": 1,
     "uploadSize": 104857600,          # 100MB
     "uploadMinute": 5,
     "uploadRateLimitCount": 50,

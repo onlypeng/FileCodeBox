@@ -47,13 +47,17 @@ database, and the storage backend; the project's job is to keep those boundaries
 honest. Understanding the following assumptions matters more than any single setting:
 
 - **The pickup code is a bearer credential.** Anyone who has it can retrieve the
-  file. It commonly travels through chat and email in plaintext. Use the optional
-  **secondary passcode** (`access_code`) over a separate channel for sensitive files.
+  file, and it commonly travels through chat and email in plaintext. Treat the code
+  itself as the secret: share it only with the intended recipient.
 - **There is no per-user account system for sharing.** Authorization for a share is
-  its code (plus optional passcode); the `owner_token` is the only sender-side
-  capability and is used for revocation and viewing one's own share details.
+  its code; the `owner_token` is the only sender-side capability and is used for
+  revocation and viewing one's own share details.
 - **The admin panel is the only privileged surface.** All `/admin/*` routes except
   `POST /admin/login` require a Bearer JWT.
+- **The MCP endpoint has its own credential.** `/mcp` accepts a dedicated
+  `fcb_mcp_...` Bearer token scoped to the explicitly enabled capabilities
+  (share / collection / room), so a leaked agent token never grants admin access.
+  Disable it entirely with `mcpEnabled=0`.
 - **Server-side computed hashes are authoritative.** The server recomputes a SHA-256
   while streaming a file to disk and never trusts a client-supplied hash; otherwise
   a client could poison the dedup cache and make other users download different bytes.
@@ -65,10 +69,9 @@ guarantee that does not exist:
 
 | Decision | Rationale | Consequence to be aware of |
 |----------|-----------|----------------------------|
-| Passcode failures do **not** consume a download count | Otherwise a few guesses would burn the recipient's quota — a trivial denial of service | Wrong guesses are still rate-limited and written to the audit log |
-| Read-only detail endpoint masks name/size/hash until the passcheck passes | A leaked code alone should not reveal what the file is | The sender's own record view uses `owner_token` to bypass the mask |
-| `/share/download/item` and `/share/zip` require the short-lived `access_key` for passcode-protected shares | Those endpoints previously accepted only the pickup code, which allowed bypassing the passcode | The key is issued by `/share/select` at retrieval time |
-| Download links are signed and time-limited | Prevents permanent, shareable direct URLs | Changing the admin password invalidates outstanding links when `JWT_SECRET` is unset (key is derived from the password) |
+| Bad pickup-code guesses are rate-limited | Prevents brute-force enumeration of short codes | Guesses are also written to the audit log |
+| Download links are signed and time-limited | Prevents permanent, shareable direct URLs; a code alone cannot yield a permanent link | The signed key is issued by `/share/select`; changing the admin password invalidates outstanding links when `JWT_SECRET` is unset |
+| MCP capabilities are independently gated | A leaked agent token should only reach the tools the operator enabled | Disabled tools are absent from `tools/list` and return 403 when called |
 | Dedup means several records can share one physical file | Saves disk for repeated uploads | **Every deletion path must check references first**, or other shares become dead links |
 | Virus scan is fail-open by default (`virusScanFailOpen=true`) | A dead scanner should not take the entire upload feature down | Set it to `false` if your policy requires fail-closed; a scanner outage will then reject uploads |
 | Audit logging swallows its own exceptions | A broken audit table must never break the main workflow | An audit outage can leave gaps; monitor the log for warnings |

@@ -18,14 +18,14 @@ The default admin password is `FileCodeBox2023`. Be sure to change this password
 
 ### Show Admin Entry
 
-By default, the admin panel entry is not shown on the homepage. You can control whether to show it via configuration:
+By default, the "Admin Panel" entry is shown at the bottom of the homepage. You can control it via configuration:
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `showAdminAddr` | int | `0` | Show admin entry on homepage (1=show, 0=hide) |
+| `showAdminEntry` | int | `1` | Show the "Admin Panel" entry on the homepage (1=show, 0=hide); hides the entry only, does not change auth |
 
 ::: warning Security Recommendation
-For public services, it's recommended to keep `showAdminAddr` at `0` and access the admin panel directly via the `/admin` path to reduce the risk of malicious scanning.
+For public services, set `showAdminEntry` to `0` and access the admin panel directly via the `/admin` path to reduce the risk of malicious scanning.
 :::
 
 ### Authentication Mechanism
@@ -240,7 +240,7 @@ Administrators can modify most configurations through the admin panel:
 | Upload Settings | `uploadSize`, `uploadMinute`, `uploadRateLimitCount`, `openUpload`, `enableChunk` |
 | Expiration Settings | `expireStyle`, `expiredRetentionStyle`, `expiredRetentionValue` |
 | Theme Settings | `themesSelect`, `opacity`, `background` |
-| Security Settings | `admin_token`, `showAdminAddr`, `errorMinute`, `errorCount` |
+| Security Settings | `admin_token`, `showAdminEntry`, `errorMinute`, `errorCount` |
 | Storage Settings | `file_storage`, `storage_path` and storage backend-specific configurations |
 
 ::: warning Note

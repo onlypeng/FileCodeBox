@@ -38,14 +38,14 @@ Configuration is stored in the `keyvalue` table of the `data/filecodebox.db` dat
 
 ### Hide Admin Entry
 
-By default, the admin panel entry is hidden. You can control whether to show the admin entry on the homepage via the `showAdminAddr` configuration:
+By default, the "Admin Panel" entry is shown at the bottom of the homepage. You can control it via the `showAdminEntry` configuration:
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `showAdminAddr` | int | `0` | Show admin entry (1=show, 0=hide) |
+| `showAdminEntry` | int | `1` | Show the "Admin Panel" entry on the homepage (1=show, 0=hide); hides the entry only, does not change auth |
 
 ::: tip Recommendation
-For public services, it's recommended to keep `showAdminAddr` at `0` and access the admin panel directly via the `/admin` path.
+For public services, set `showAdminEntry` to `0` and access the admin panel directly via the `/admin` path.
 :::
 
 ## IP Rate Limiting
@@ -357,7 +357,7 @@ your-domain.com {
 Before deploying FileCodeBox, confirm the following security configurations:
 
 - [ ] Changed default admin password `admin_token`
-- [ ] Hidden admin entry `showAdminAddr: 0`
+- [ ] Hidden admin entry `showAdminEntry: 0`
 - [ ] Configured appropriate upload rate limiting
 - [ ] Configured error rate limiting to prevent brute-force attacks
 - [ ] Set reasonable file size limits
@@ -373,7 +373,7 @@ Before deploying FileCodeBox, confirm the following security configurations:
 ```python
 {
     "admin_token": "your-very-secure-password",
-    "showAdminAddr": 0,
+    "showAdminEntry": 0,
     "uploadSize": 10485760,           # 10MB
     "uploadMinute": 1,
     "uploadRateLimitCount": 5,
@@ -392,7 +392,7 @@ Before deploying FileCodeBox, confirm the following security configurations:
 ```python
 {
     "admin_token": "internal-secure-password",
-    "showAdminAddr": 1,
+    "showAdminEntry": 1,
     "uploadSize": 104857600,          # 100MB
     "uploadMinute": 5,
     "uploadRateLimitCount": 50,

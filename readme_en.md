@@ -34,7 +34,7 @@ docker run -d --restart always -p 12345:12345 \
 | Feature | Description |
 |---|---|
 | **Pickup code sharing** | Single file / multiple files / plain text; expiry by duration, download count, or never |
-| **Second passcode** | An extra passcode on top of the pickup code, delivered over another channel; only its hash is stored, wrong guesses never consume download quota |
+| **MCP access** | Let AI agents create shares, collections, and rooms via `/mcp`; dedicated token, capability grants, IP allowlist and rate limit |
 | **Collection inbox** | Submitters upload with a delivery code; you collect with a retrieve code and never expose other people's files |
 | **Direct transfer** | WebRTC P2P first, server relay as fallback (never written to disk); room cache, screen/camera sharing |
 | **Resumable transfer** | Chunked upload and Range download — resume from where it broke |
@@ -42,7 +42,7 @@ docker run -d --restart always -p 12345:12345 \
 | **Pluggable storage** | Local / S3-compatible / OneDrive / WebDAV / OpenDAL, switchable in the admin panel |
 | **Admin panel** | Dashboard, file & room management, live config, audit log, TURN connectivity check |
 | **Security** | PBKDF2 admin password, JWT, IP failure throttling, encrypted sensitive config, forced first-login password change, virus-scan hook |
-| **Interface** | Simplified/Traditional Chinese and English, light & dark themes, mobile ready |
+| **Interface** | Simplified/Traditional Chinese and English, light & dark themes, site-wide background & frosted glass, mobile ready |
 
 ---
 
@@ -174,6 +174,7 @@ shape matches local `dist/`, with a single port serving both API and UI. `dist/`
 | [Chat & direct transfer](./docs/en/guide/realtime.md) | WebRTC, room cache, deployment notes |
 | [Storage](./docs/en/guide/storage.md) | S3 / OneDrive / WebDAV / OpenDAL |
 | [Security](./docs/en/guide/security.md) | Password, throttling, whitelist, virus scan |
+| [MCP access](./docs/en/guide/mcp.md) | Agent/CLI structured access, tool list and permission model |
 | [Admin panel](./docs/en/guide/management.md) | What each admin module does |
 | [API reference](./docs/en/api/index.md) | Full endpoint reference |
 | [Changelog](./docs/en/changelog.md) | Version history |

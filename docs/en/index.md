@@ -24,8 +24,8 @@ features:
     title: Single-Port Deployment
     details: The backend serves both the API and the built frontend. One Docker command, SQLite out of the box, zero external dependencies
   - icon: 🔒
-    title: Pickup Code + Passcode
-    details: An optional secondary passcode travels over a separate channel; only a hash is stored and wrong guesses never burn the download count
+    title: Pickup Code Retrieval
+    details: No sign-up — retrieve with a pickup code; supports expiry by time or download count
   - icon: 📬
     title: Inbox
     details: Delivery and retrieval codes are separate — submitters can upload but cannot read other people's files

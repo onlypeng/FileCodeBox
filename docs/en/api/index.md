@@ -22,7 +22,7 @@ File-download endpoints return a binary stream directly, without this wrapper.
 |-------|---------|
 | `200` | OK |
 | `400` | Bad parameters (invalid expiry style, remark too long, ...) |
-| `403` | Auth failure (code mismatch, missing/wrong passcode, no admin privilege) |
+| `403` | Auth failure (code mismatch, no admin privilege, MCP capability denied) |
 | `404` | Not found |
 | `410` | Share expired (time elapsed or download count exhausted) — **distinct from 404** |
 | `423` | Failure rate limit hit |
@@ -102,8 +102,7 @@ you need it to revoke or to view your own share details.
 ### `GET /share/select/info/`
 
 Read-only, **does not consume a download**. Same shape as `select` plus `expired_count`.
-For callers who have not passed the passcode it returns **only "passcode required" and
-expiry status** — no filename, size, or hash. The sender can see everything with `owner_token`.
+The sender can additionally see the full owner view with `owner_token`.
 
 ### `GET /share/download`
 
@@ -122,8 +121,7 @@ Starlette `FileResponse`). The signed key is time-limited; retrieve again for a 
 | `POST` | `/chunk/upload/complete/{upload_id}` | Merge chunks and issue a pickup code |
 | `DELETE` | `/chunk/upload/{upload_id}` | Abort session, clean temp chunks |
 
-The **passcode, expiry, and remark are submitted at the `complete` step**, not stored
-in the upload session. While merging, the server streams and computes an authoritative
+**Expiry and remark are submitted at the `complete` step**, not stored in the upload session. While merging, the server streams and computes an authoritative
 SHA-256; a client-supplied hash is never trusted (cache-poisoning defense).
 
 ## Presigned upload `/presign`

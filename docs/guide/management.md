@@ -16,14 +16,14 @@ FileCodeBox 提供了功能完善的管理面板，让管理员可以方便地�
 
 ### 显示管理入口
 
-默认情况下，首页不显示管理面板入口。您可以通过配置控制是否显示：
+默认情况下，首页底部显示「进入后台」入口。您可以通过配置控制是否显示：
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
-| `showAdminAddr` | int | `0` | 是否在首页显示管理入口（1=显示，0=隐藏） |
+| `showAdminEntry` | int | `1` | 首页底部是否显示「进入后台」入口（1=显示，0=隐藏）。只隐藏入口，不改变鉴权 |
 
 ::: warning 安全建议
-在公开服务中，建议保持 `showAdminAddr` 为 `0`，通过直接访问 `/#/admin` 路径进入管理面板，减少被恶意扫描的风险。
+在公开服务中，建议将 `showAdminEntry` 设为 `0`，通过直接访问 `/#/admin` 路径进入管理面板，减少被恶意扫描的风险。
 :::
 
 ### 认证机制
@@ -179,7 +179,7 @@ Authorization: Bearer <管理员 Token>
 | 过期设置 | `expireStyle`, `expiredRetentionStyle`, `expiredRetentionValue` |
 | 多文件/收件箱 | `maxSendFiles`, `maxMultiFileCount`, `maxCollectionFiles` |
 | 主题设置 | `themesSelect`, `opacity`, `background` |
-| 安全设置 | `admin_token`, `showAdminAddr`, `errorMinute`, `errorCount`, `virusScan*` |
+| 安全设置 | `admin_token`, `showAdminEntry`, `errorMinute`, `errorCount`, `virusScan*` |
 | 存储设置 | `file_storage`, `storage_path` 及各存储后端的配置 |
 | 网络设置 | `trustedProxies`, `cors_origins` |
 | 实时通信 | `directRelayEnabled`, `directRelaySpeedLimit`, `directTurnServers` |
