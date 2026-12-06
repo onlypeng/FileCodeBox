@@ -1,0 +1,20 @@
+{
+  "name": "filecodebox",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.17.1",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @filecodebox/frontend dev",
+    "dev:server": "cd server && python main.py",
+    "build": "pnpm --filter @filecodebox/frontend build",
+    "build:release": "pnpm run build && node scripts/build-release.mjs",
+    "preview": "pnpm --filter @filecodebox/frontend preview",
+    "typecheck": "pnpm --filter @filecodebox/frontend typecheck",
+    "lint": "pnpm --filter @filecodebox/frontend lint",
+    "format": "pnpm --filter @filecodebox/frontend format"
+  }
+}

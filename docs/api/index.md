@@ -1,7 +1,7 @@
 # API 参考
 
-> 本页按**当前仓库实际注册的路由**整理（后端 `apps/base/views.py`、`apps/admin/views.py`）。
-> 若与其它资料不一致，以代码为准。路由前缀在 `main.py` 中挂载。
+> 本页按**当前仓库实际注册的路由**整理（后端 `server/apps/base/views.py`、`server/apps/admin/views.py`）。
+> 若与其它资料不一致，以代码为准。路由前缀在 `server/main.py` 中挂载。
 
 ## 约定
 
@@ -21,7 +21,7 @@
 |----|------|
 | `200` | 成功 |
 | `400` | 参数错误（过期类型非法、备注超限等） |
-| `403` | 鉴权失败（取件码不匹配、提取口令缺失/错误、无管理员权限） |
+| `403` | 鉴权失败（取件码不匹配、无管理员权限、下载签名无效） |
 | `404` | 资源不存在 |
 | `410` | 分享已过期（时间到或次数用尽）——与 404 语义不同，不要合并处理 |
 | `423` | 触发失败限流 |
@@ -33,7 +33,6 @@
 | 无需鉴权 | 取件、投件、房间只读信息（受 `openUpload` 影响） |
 | `Authorization: Bearer <JWT>` | 所有 `/admin/*`（`POST /admin/login` 除外）；`openUpload=0` 时的上传接口 |
 | 取件码 `code` | 取件、下载 |
-| 提取口令 `access_code` | 设置了二次口令的分享 |
 | `owner_token` | 撤销分享、发起者查看自己的分享详情 |
 | 成员令牌 | 房间写接口（要求「当前在线 **或** 持有成员令牌」） |
 
@@ -78,13 +77,11 @@
 | `expire_value` | int | `1` | 有效期数值 |
 | `expire_style` | str | `day` | `day` / `hour` / `minute` / `count` / `forever` |
 | `remark` | str | `""` | 备注；无文件时即为分享内容本身 |
-| `access_code` | str | 空 | 提取口令（2–32 位），服务端只存 PBKDF2 哈希 |
 
 ```bash
 curl -X POST "http://localhost:12345/share/file/" \
   -F "file=@./a.txt" \
-  -F "expire_value=1" -F "expire_style=day" \
-  -F "access_code=pass2026"
+  -F "expire_value=1" -F "expire_style=day"
 
 # 纯文本分享
 curl -X POST "http://localhost:12345/share/file/" -F "remark=要分享的文本内容"
@@ -98,20 +95,16 @@ curl -X POST "http://localhost:12345/share/file/" -F "remark=要分享的文本�
 请求体（JSON）：
 
 ```json
-{ "code": "ABCD12", "access_code": "pass2026" }
+{ "code": "ABCD12" }
 ```
 
 行为要点：
 
-- 未通过提取口令时返回 `403`，**不消耗取件次数**（避免猜错即成拒绝服务），但计入失败限流并写审计
-- 口令保护的分享，响应里会带 `access_key`；后续 `/share/download/item` 与 `/share/zip` 必须带上它
-  才能下载（这两个入口原本只认取件码，会被用来绕开口令）
 - 次数型分享在通过校验后才扣次数
 
 ### `GET /share/select/info/`
 
 只读查询，**不消耗取件次数**，返回结构与 `select` 一致并附 `expired_count`。
-对未通过提取口令的调用方**只返回「需要口令」与过期状态**，不下发文件名、大小、哈希；
 发起者带 `owner_token` 可看全量。
 
 ### `GET /share/download`
@@ -131,7 +124,7 @@ curl -X POST "http://localhost:12345/share/file/" -F "remark=要分享的文本�
 | `POST` | `/chunk/upload/complete/{upload_id}` | 合并分片并生成分享码 |
 | `DELETE` | `/chunk/upload/{upload_id}` | 放弃会话，清理临时分片 |
 
-分片的**提取口令、有效期、备注在 `complete` 阶段提交**，不需要在上传会话里传递。
+分片的**有效期、备注在 `complete` 阶段提交**，不需要在上传会话里传递。
 合并时服务端流式计算权威 SHA-256，不采信客户端声明值（防缓存投毒）。
 
 ## 预签名上传 `/presign`
@@ -144,7 +137,7 @@ curl -X POST "http://localhost:12345/share/file/" -F "remark=要分享的文本�
 | `GET` | `/presign/upload/status/{upload_id}` | 查询会话状态 |
 | `DELETE` | `/presign/upload/{upload_id}` | 取消会话 |
 
-同样支持 `access_code` / `expire_value` / `expire_style` / `remark`（在 proxy 或 confirm 阶段）。
+同样支持 `expire_value` / `expire_style` / `remark`（在 proxy 或 confirm 阶段）。
 
 ---
 
@@ -290,8 +283,8 @@ curl -X POST "http://localhost:12345/share/file/" -F "remark=要分享的文本�
 
 ## 迁移说明
 
-- 数据库迁移在每次启动时自动执行，位于 `apps/base/migrations/`，必须**幂等**。
+- 数据库迁移在每次启动时自动执行，位于 `server/apps/base/migrations/`，必须**幂等**。
 - 新增迁移的函数名**必须是 `migrate()`**：执行器用 `hasattr(module, "migrate")` 判断，
   写成 `upgrade()` 会被**静默跳过**（日志照样打印"执行迁移"，但不做任何事），
   直到运行时报 `no such column` 才暴露。
-- 当前最新迁移为 `migrations_033.py`（`FileCodes.access_code_hash`）。
+- 迁移按编号顺序执行；最新编号为 `migrations_033.py`（新增已废弃的 `access_code_hash` 列，仅为兼容存量库表结构）。

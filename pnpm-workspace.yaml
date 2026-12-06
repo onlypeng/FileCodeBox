@@ -1,0 +1,7 @@
+packages:
+  - frontend
+
+# pnpm 10 默认拦截依赖的 build script。esbuild 安装时需运行 postinstall 校验
+# 平台二进制，必须显式放行，否则 vite 构建会失败。
+onlyBuiltDependencies:
+  - esbuild

@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "FileCodeBox"
   text: "驿码"
-  tagline: 匿名口令分享文本与文件，无需注册，输入提取码即可分享与取件
+  tagline: 匿名分享文本与文件，无需注册，输入提取码即可分享与取件
   image:
     src: /logo_small.png
     alt: FileCodeBox
@@ -24,8 +24,8 @@ features:
     title: 单端口部署
     details: 后端同时提供 API 与前端静态产物，Docker 一条命令即可运行，SQLite 开箱即用、零外部依赖
   - icon: 🔒
-    title: 取件码 + 二次口令
-    details: 提取码之外可再加一条独立信道传递的口令；口令只存哈希，猜错不扣取件次数
+    title: 取件码取件
+    details: 无需注册，凭取件码即可取件；支持有效期与按次过期
   - icon: 📬
     title: 收件箱
     details: 投件码与取件码分离，收集作业/材料时提交者只能上传、看不到别人的文件

@@ -189,7 +189,6 @@ export function usePresignedUpload(options: UsePresignedUploadOptions = {}) {
         expire_value: options?.expireValue ?? DEFAULT_EXPIRE_VALUE,
         expire_style: options?.expireStyle ?? DEFAULT_EXPIRE_STYLE,
         remark: options?.remark,
-        access_code: options?.accessCode
       })
 
       if (confirmResponse.code === 200 && confirmResponse.detail?.code) {
@@ -229,7 +228,6 @@ export function usePresignedUpload(options: UsePresignedUploadOptions = {}) {
         file,
         progressHandler,
         options?.remark,
-        options?.accessCode
       )
 
       if (response.code === 200 && response.detail?.code) {

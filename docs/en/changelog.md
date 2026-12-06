@@ -1,12 +1,19 @@
 # Changelog
 
 Substantive changes in **this repository**, newest first. Dates are commit dates.
-The project has two independent repositories (backend `FileCodeBox`, frontend
-`FileCodeBoxFronted`); features usually need both sides, so they are recorded together.
+Backend (`server/`) and frontend (`frontend/`) live in this single repository;
+features usually need both sides, so they are recorded together.
 
 ---
 
 ## Unreleased (working tree)
+
+### removed
+
+- Removed the secondary access passphrase feature: passphrase input on the send page,
+  passphrase dialog on the retrieval page, server-side validation and `access_key`
+  propagation. All shares now require only the pickup code. The `access_code_hash`
+  database column remains solely for legacy schema compatibility and is no longer read or written.
 
 ### docs
 
@@ -167,9 +174,9 @@ The project has two independent repositories (backend `FileCodeBox`, frontend
 
 ## 2026-08-27
 
-- Backend serves the frontend build (`frontend_dist`) directly for single-port deployment.
-- GitHub Actions: build the Docker image from the committed `frontend_dist` and push
-  to Docker Hub.
+- Backend serves the frontend build directly for single-port deployment (formerly the
+  in-repo `frontend_dist`; now the self-contained `dist/web/` artifact — see root README).
+- GitHub Actions: build the Docker image from the in-repo build and push to Docker Hub.
 - VitePress documentation site and GitHub Pages deployment.
 
 ---

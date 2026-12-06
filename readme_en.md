@@ -124,17 +124,42 @@ The first start hits an empty database and creates the full schema. Data lives i
 volumes `fcb-mysql` and `fcb-data`, and the database port is not published to the host.
 See [Switching databases](./docs/en/guide/configuration.md#switching-databases) for details.
 
-### Run from source
+### Repository layout (source / artifact separated)
 
-```bash
-git clone https://github.com/onlypeng/FileCodeBox.git
-cd FileCodeBox
-python -m venv .venv
-.venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS: source .venv/bin/activate && pip install -r requirements.txt
-.venv/Scripts/python.exe main.py
+```text
+FileCodeBox/
+├── server/      # Python backend source (runs standalone)
+├── frontend/    # Vue frontend source (pnpm workspace package, standalone dev)
+├── scripts/     # Build scripts (build-release.mjs)
+└── package.json # Root workspace, unified scripts
 ```
 
-A single port serves both the API and the web UI. The prebuilt frontend bundle (`frontend_dist`) is committed, so no extra build step is needed.
+**Development**: run frontend and backend separately. Backend lives in `server/`, frontend in
+`frontend/`; neither depends on the other.
+
+```bash
+# Backend (terminal 1)
+cd server
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS: source .venv/bin/activate && pip install -r requirements.txt
+.venv/Scripts/python.exe main.py                              # API only; falls back to themes/ without a bundle
+# Frontend (terminal 2, from repo root)
+pnpm install && pnpm dev                                      # http://localhost:5173
+```
+
+**Production / packaging**: the root script assembles a self-contained artifact directory
+`dist/` (backend + compiled frontend). It does not depend on any source directory and can be
+run directly or shipped as a deployment unit:
+
+```bash
+pnpm install
+pnpm build:release     # build frontend → frontend/dist, then assemble backend + web/ into dist/
+cd dist && python main.py
+```
+
+The image is built the same way via multi-stage: the Node stage compiles the frontend, the
+Python stage copies `server/` to `/app` and injects the bundle into `/app/web` — the artifact
+shape matches local `dist/`, with a single port serving both API and UI. `dist/` is not committed.
 
 ---
 

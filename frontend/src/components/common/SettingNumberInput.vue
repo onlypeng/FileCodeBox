@@ -9,11 +9,12 @@
         :value="modelValue"
         :min="min"
         :max="max"
+        :step="step"
         class="shrink-0 rounded-md shadow-sm px-4 py-2.5 transition-all duration-200 ease-in-out border focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
         :class="[
           isDarkMode
             ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-            : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+            : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
         ]"
         :style="{ width }"
         @input="handleInput"
@@ -61,8 +62,10 @@ withDefaults(
     max?: number
     /** 输入框宽度（CSS 长度）。默认 6rem；大位数配置项显式传更宽的值。 */
     width?: string
+    /** 步进值。小数配置（如不透明度）需显式传，默认 1。 */
+    step?: number
   }>(),
-  { width: '6rem' }
+  { width: '6rem', step: 1 }
 )
 
 const isDarkMode = inject('isDarkMode')

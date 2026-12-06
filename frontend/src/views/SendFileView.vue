@@ -3,7 +3,7 @@
     class="min-h-screen flex items-center justify-center p-4 overflow-hidden transition-colors duration-300"
   >
     <div
-      class="rounded-3xl shadow-2xl overflow-hidden border w-full max-w-xl transition-colors duration-300"
+      class="glass-surface rounded-3xl shadow-2xl overflow-hidden border w-full max-w-xl transition-colors duration-300"
       :class="[
         isDarkMode
           ? 'bg-white bg-opacity-10 backdrop-filter backdrop-blur-xl border-gray-700'
@@ -48,21 +48,8 @@
                 :maxlength="config.maxTextLength || 200000"
                 :placeholder="t('send.remark.placeholder')"
               />
-              <p class="text-xs mt-1.5" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                {{ t('send.remark.hint') }}
-              </p>
+              <HelpTooltip :text="t('send.remark.hint')" :summary="t('hintBrief.remark')" class="mt-1" />
             </div>
-          </div>
-          <!-- 提取口令（可选）：与取件码走不同信道，降低码泄露带来的风险 -->
-          <div class="mt-4">
-            <FormInput
-              v-model="accessCode"
-              type="password"
-              :maxlength="32"
-              :label="t('send.accessCode.label')"
-              :placeholder="t('send.accessCode.placeholder')"
-              :hint="t('send.accessCode.hint')"
-            />
           </div>
           <ExpirationSelector
             v-model:expiration-method="expirationMethod"
@@ -170,7 +157,7 @@
 
 <script setup lang="ts">
 /**
- * 发送页表单：把 useSendFlow 的状态绑到文件区、备注、提取口令与有效期上。
+ * 发送页表单：把 useSendFlow 的状态绑到文件区、备注与有效期上。
  *
  * ## 为什么页面几乎不含逻辑
  * 文件/多文件/纯备注三种输入统一走同一个发送接口（连"仅备注"也由后端建记录），
@@ -178,7 +165,6 @@
  * 页面只留成功弹窗的链接拼装，改发送行为请改 composable 而不是这里。
  *
  * ## 边界
- * 提取口令与取件码走不同信道，刻意只在提交时透传、不落本地缓存；
  * 有效期选项由后台 configStore 的 expireStyle 给出，不在前端写死。
  */
 import { inject, computed } from 'vue'
@@ -202,6 +188,7 @@ import MultiFileRetrieveModal from '@/components/common/MultiFileRetrieveModal.v
 import { useSendFlow } from '@/composables'
 import { buildRetrieveUrl, buildWgetCommand } from '@/utils/share-url'
 import { formatFileSize } from '@/utils/common'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const isDarkMode = inject('isDarkMode')
 const { t } = useI18n()
@@ -211,7 +198,6 @@ const {
   selectedFile,
   selectedFiles,
   textContent,
-  accessCode,
   expirationMethod,
   expirationValue,
   uploadProgress,

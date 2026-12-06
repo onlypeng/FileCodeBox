@@ -21,8 +21,6 @@ type ChunkedUploadOptions = {
   expireValue: number
   expireStyle: string
   remark?: string
-  /** 提取口令（可选）：在"完成上传"时随记录一起提交 */
-  accessCode?: string
   onHashCalculated?: (hash: string) => void
   onProgress?: (progress: UploadProgress) => void
   messages?: {
@@ -63,8 +61,8 @@ export const uploadChunkedFile = async (
     throw new Error(options.messages?.initFailed || 'Init chunk upload failed')
   }
 
-  // 秒传/断点续传命中时也不能提前返回：complete 才是提交过期策略、备注与
-  // 提取口令的唯一入口，跳过它会生成一条「没有过期设置的孤儿分享」。
+  // 秒传/断点续传命中时也不能提前返回：complete 才是提交过期策略与备注的
+  // 唯一入口，跳过它会生成一条「没有过期设置的孤儿分享」。
   // existed 只表示分片已在服务端（uploaded_chunks 会装满），下面的循环自然跳过。
 
   const initDetail = initResponse.detail
@@ -107,7 +105,6 @@ export const uploadChunkedFile = async (
     expire_value: options.expireValue,
     expire_style: options.expireStyle,
     remark: options.remark,
-    access_code: options.accessCode
   })
 
   if (completeResponse.code !== 200) {

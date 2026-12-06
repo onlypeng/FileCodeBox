@@ -1,11 +1,11 @@
 <template>
   <div
-    class="h-screen flex flex-col lg:flex-row transition-colors duration-300"
+    class="glass-admin-root h-screen flex flex-col lg:flex-row transition-colors duration-300"
     :class="[isDarkMode ? 'bg-gray-900' : 'bg-gray-50']"
   >
     <!-- Sidebar -->
     <aside
-      class="fixed inset-y-0 border-transparent left-0 z-50 w-64 transform transition-all duration-300 ease-in-out lg:relative lg:translate-x-0 border-r flex flex-col h-full lg:h-screen"
+      class="glass-surface fixed inset-y-0 border-transparent left-0 z-50 w-64 transform transition-all duration-300 ease-in-out lg:relative lg:translate-x-0 border-r flex flex-col h-full lg:h-screen"
       :class="[
         isDarkMode ? 'bg-gray-800 bg-opacity-90 backdrop-filter backdrop-blur-xl ' : 'bg-white ',
         { '-translate-x-full': !isSidebarOpen }
@@ -86,7 +86,7 @@
     <div class="flex-1 min-w-0 flex flex-col h-full">
       <!-- Header -->
       <header
-        class="shadow-md border-b transition-colors duration-300 h-16"
+        class="glass-surface shadow-md border-b transition-colors duration-300 h-16"
         :class="[isDarkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200']"
       >
         <div class="flex items-center justify-between h-16 px-4">
@@ -101,7 +101,7 @@
 
       <!-- Content -->
       <main
-        class="overflow-y-auto transition-colors duration-300 custom-scrollbar"
+        class="glass-admin-main flex-1 min-h-0 overflow-y-auto transition-colors duration-300 custom-scrollbar"
         :class="[isDarkMode ? 'bg-gray-900' : 'bg-gray-50']"
       >
         <router-view />

@@ -2,6 +2,7 @@ media/
 logs/
 .idea
 /data
+server/data/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -164,11 +165,15 @@ dist/
 # Frontend themes (built from GitHub during Docker build)
 themes/
 
-# 同步 frontend_dist 时被换名隔离的陈旧产物（不再被 index.html 引用）。
-# 注意：frontend_dist 本身**必须**入库 —— Dockerfile 直接复制它作为前端产物，
-# 一旦忽略会导致镜像里没有前端。只忽略这个隔离目录。
-frontend_dist/assets_old/
-frontend_dist/assets_old*/
+# 前端 workspace（frontend/）的工具链产物不入库（构建中间产物，由 pnpm build 生成）。
+# 最终交付产物是根 dist/（pnpm build:release 组装后端 + web/），已由上面的 dist/ 规则忽略：
+# 源码仓只保留 server/ 与 frontend/ 两份源码，产物目录从不入库。
+frontend/dist/
+frontend/.dist_trash/
+frontend/dist_old/
+frontend/dist_old*/
+frontend/coverage/
+.pnpm-store/
 # 测试用的临时库目录（不进系统 %TEMP%，避免被批量删除保护拦住收尾清理，见 tests/conftest.py）
 .pytest_tmp/
 docs/.vitepress/dist_old*/

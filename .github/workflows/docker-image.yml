@@ -1,8 +1,10 @@
 name: Build and publish Docker image
 
-# 镜像内容来自本仓库：Python 源码 + 已提交的 frontend_dist（Dockerfile 直接 COPY）。
-# 前端源码在另一个仓库，按项目约定「构建产物入库」，CI 里不再重复 npm build；
-# 下面第一步会校验产物完整性，避免把陈旧/残缺的界面打进镜像。
+# 镜像内容来自本仓库：server/ 后端源码 + frontend/ 前端源码（monorepo 同仓）。
+# Dockerfile 为多阶段构建：Node 阶段用 pnpm 构建前端，Python 阶段把后端复制到 /app 根
+# 并注入前端产物到 /app/web，形成一个独立产物形态（与本地 pnpm build:release 的 dist/ 一致）。
+# CI 先用同一套 pnpm 命令在 runner 上构建独立产物并校验完整性，让编译/类型错误
+# 在镜像构建之前就快速失败；最终镜像产物仍由 Dockerfile 独立构建，二者互不作为输入。
 #
 # 发布目标：
 #   - GHCR（ghcr.io/<owner>/<repo>）：使用 GITHUB_TOKEN，零额外配置，默认始终推送。
@@ -51,29 +53,47 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify committed frontend bundle
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build release bundle and verify
         shell: bash
         run: |
           set -euo pipefail
-          test -f frontend_dist/index.html || {
-            echo "::error::frontend_dist/index.html 缺失，请先构建并同步前端产物"; exit 1; }
-          test -f requirements.txt || {
-            echo "::error::requirements.txt 缺失，Dockerfile 无法安装依赖"; exit 1; }
-          count=$(find frontend_dist/assets -maxdepth 1 -type f | wc -l)
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm run build:release
+          # 独立产物目录自检：后端入口 + 前端 web/ 均就位，且入口引用完整
+          test -f dist/main.py || {
+            echo "::error::dist/main.py 缺失，后端未进入产物"; exit 1; }
+          test -f dist/VERSION || {
+            echo "::error::dist/VERSION 缺失，/health 版本会回退 0.0.0-dev"; exit 1; }
+          test -f dist/requirements.txt || {
+            echo "::error::dist/requirements.txt 缺失，镜像无法安装依赖"; exit 1; }
+          test -f dist/web/index.html || {
+            echo "::error::dist/web/index.html 缺失，前端产物未注入"; exit 1; }
+          test ! -e dist/tests || {
+            echo "::error::dist/tests 不应出现在交付产物中"; exit 1; }
+          count=$(find dist/web/assets -maxdepth 1 -type f | wc -l)
           test "$count" -gt 0 || {
-            echo "::error::frontend_dist/assets 为空，镜像会打出空白界面"; exit 1; }
+            echo "::error::dist/web/assets 为空，镜像会打出空白界面"; exit 1; }
           missing=0
           while IFS= read -r ref; do
             [ -z "$ref" ] && continue
-            if [ ! -f "frontend_dist/$ref" ]; then
+            if [ ! -f "dist/web/$ref" ]; then
               echo "::error::index.html 引用了不存在的产物：$ref"
               missing=1
             fi
-          done < <(grep -oE '(src|href)="/assets/[^"]+"' frontend_dist/index.html \
+          done < <(grep -oE '(src|href)="/assets/[^"]+"' dist/web/index.html \
                     | grep -oE 'assets/[^"]+' | sort -u)
           test "$missing" -eq 0 || {
             echo "::error::前端产物不完整，拒绝构建"; exit 1; }
-          echo "前端产物校验通过：$count 个 assets 文件，入口引用齐全"
+          # 后端代码不得残留旧的 frontend_dist 引用
+          if grep -rn "frontend_dist" dist --include='*.py'; then
+            echo "::error::后端仍引用已废弃的 frontend_dist 目录"; exit 1; }
+          echo "独立产物构建与校验通过：后端 + web/（$count 个 assets，入口引用齐全）"
 
       - name: Resolve image names
         id: images

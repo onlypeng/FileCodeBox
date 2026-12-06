@@ -59,6 +59,10 @@ export type PublicConfig = SystemConfig & {
   spaTheme?: string
   background?: string
   opacity?: number
+  /** 页面磨砂玻璃样式：0=实色；1=磨砂；2=半透明 */
+  glassEffect?: number
+  glassBlur?: number
+  glassOpacity?: number
   /** 共享域名：对外分享链接使用的站点地址（留空 = 使用当前访问地址） */
   shareDomain?: string
   /** WebSocket 独立接入地址（留空 = 同源）；随公共配置下发 */
@@ -132,6 +136,9 @@ export const DEFAULT_CONFIG_STATE: ConfigState = {
   uploadMinute: 1,
   globalStorageQuotaMB: 0,
   opacity: 0.9,
+  glassEffect: 1,
+  glassBlur: 12,
+  glassOpacity: 0.82,
   enableChunk: DEFAULT_PUBLIC_CONFIG.enableChunk,
   uploadChunkSize: DEFAULT_PUBLIC_CONFIG.uploadChunkSize,
   s3_access_key_id: '',
@@ -182,6 +189,13 @@ export const DEFAULT_CONFIG_STATE: ConfigState = {
   // 与后端 DEFAULT_CONFIG 一致：默认开启文件头校验（只校验已知类型，未知放行）
   fileMagicCheck: 1,
   mcpRequireToken: 0,
+  mcpEnabled: 1,
+  mcpAccessTokenHash: '',
+  mcpAllowShare: 1,
+  mcpAllowCollection: 1,
+  mcpAllowRoom: 1,
+  mcpIpWhitelist: '',
+  mcpRateLimitPerMinute: 0,
   adminSessionExpireDays: 30,
   shareDomain: '',
   wsBaseUrl: '',
@@ -239,6 +253,9 @@ export function toPublicConfig(config: Partial<ConfigState> | null | undefined):
     spaTheme: config.spaTheme,
     background: config.background,
     opacity: config.opacity,
+    glassEffect: config.glassEffect,
+    glassBlur: config.glassBlur,
+    glassOpacity: config.glassOpacity,
     shareDomain: config.shareDomain,
     wsBaseUrl: config.wsBaseUrl,
     roomCacheEnabled: config.roomCacheEnabled,

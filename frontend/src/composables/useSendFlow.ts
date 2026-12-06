@@ -3,7 +3,7 @@
  * 真正的上传整体交给 useSendSubmit，避免页面同时知道三条上传通道的细节。
  *
  * 三种输入统一走同一个发送接口（纯备注也走它，由后端建记录），sendType 只用于记录
- * 展示；提取口令一路透传到提交参数，不落本地缓存。
+ * 展示。
  * 边界：记录"查看"用 getFileInfo 只读刷新剩余次数/过期，不消耗取件次数；
  * 提前作废 revokeRecord 会真删服务端记录，与仅隐藏本地列表的 deleteRecord 不同。
  */
@@ -35,8 +35,6 @@ export function useSendFlow() {
   const selectedFile = ref<File | null>(null)
   const selectedFiles = ref<File[]>([])
   const textContent = ref('')
-  /** 提取口令（二次口令）：可选，设置后取件必须同时提供 */
-  const accessCode = ref('')
   const expirationMethod = ref(config.value.expireStyle[0] || 'day')
   const expirationValue = ref('1')
   const uploadProgress = ref(0)
@@ -253,8 +251,7 @@ export function useSendFlow() {
         expireStyle: expirationMethod.value,
         enableChunk: Boolean(config.value.enableChunk),
         chunkSizeMb: Number(config.value.uploadChunkSize) || 5,
-        validateFileSize: checkFileSize,
-        accessCode: accessCode.value.trim() || undefined
+        validateFileSize: checkFileSize
       })
 
       if (!response) return
@@ -280,7 +277,6 @@ export function useSendFlow() {
         selectedFile.value = null
         selectedFiles.value = []
         textContent.value = ''
-        accessCode.value = ''
         uploadProgress.value = 0
         resetPresignUpload()
         // 发送完成弹窗：与"记录-发件-查看"一致，使用发件记录查看弹窗展示（仅查看，无下载）
@@ -451,7 +447,6 @@ export function useSendFlow() {
     selectedFile,
     selectedFiles,
     textContent,
-    accessCode,
     expirationMethod,
     expirationValue,
     uploadProgress,

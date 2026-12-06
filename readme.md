@@ -122,17 +122,40 @@ docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
 首次启动连的是空库，会自动建出全部表；数据分别落在命名卷 `fcb-mysql` 与 `fcb-data`，
 数据库端口不对宿主机映射。参数细节见[切换数据库](./docs/guide/configuration.md#切换数据库)。
 
-### 手动运行
+### 仓库结构（源码 / 产物分离）
 
-```bash
-git clone https://github.com/onlypeng/FileCodeBox.git
-cd FileCodeBox
-python -m venv .venv
-.venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS: source .venv/bin/activate && pip install -r requirements.txt
-.venv/Scripts/python.exe main.py
+```text
+FileCodeBox/
+├── server/      # Python 后端源码（可独立运行）
+├── frontend/    # Vue 前端源码（pnpm workspace 包，可独立 dev）
+├── scripts/     # 构建脚本（build-release.mjs）
+└── package.json # 根 workspace，统一脚本
 ```
 
-后端单端口同时提供 API 与前端页面，仓库已内置前端构建产物 `frontend_dist`，无需额外构建。
+**调试**：前后端分开跑。后端在 `server/`，前端在 `frontend/`，互不依赖。
+
+```bash
+# 后端（终端 1）
+cd server
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS: source .venv/bin/activate && pip install -r requirements.txt
+.venv/Scripts/python.exe main.py                              # 纯 API；无前端产物时回退 themes/
+# 前端（终端 2，仓库根执行）
+pnpm install && pnpm dev                                      # http://localhost:5173
+```
+
+**正式运行 / 打包**：用根脚本组装一个独立产物目录 `dist/`（后端 + 编译前端），
+它不依赖源码目录，可直接运行或作为部署单元：
+
+```bash
+pnpm install
+pnpm build:release     # 构建前端 → frontend/dist，再组装后端 + web/ 到 dist/
+cd dist && python main.py
+```
+
+镜像构建采用同样的 multi-stage：Node 阶段编译前端，Python 阶段把 `server/` 放到 `/app`
+并注入前端产物到 `/app/web`——产物目录形态与本地 `dist/` 一致，单端口同时提供 API 与页面。
+`dist/` 是构建产物，不入库。
 
 ---
 

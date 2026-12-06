@@ -1,0 +1,59 @@
+{
+	"folders": [
+		{
+			"path": "../../.."
+		}
+	],
+	"settings": {},
+	"launch": {
+		"version": "0.2.0",
+		"configurations": [
+			{
+				"name": "Python Debugger: FastAPI",
+				"type": "debugpy",
+				"request": "launch",
+				"module": "uvicorn",
+				"args": [
+					"main:app",
+					"--host",
+					"0.0.0.0",
+					"--port",
+					"12345",
+					"--reload"
+				],
+				"cwd": "${workspaceFolder:FileCodeBox}/server",
+				"jinja": true,
+				"justMyCode": false,
+				"subProcess": true,
+				"console": "integratedTerminal",
+				"env": {
+					"PYTHONUNBUFFERED": "1"
+				}
+			},
+			{
+				"name": "前端 Vite Dev Server",
+				"type": "node",
+				"request": "launch",
+				"runtimeExecutable": "pnpm",
+				"runtimeArgs": [
+					"dev"
+				],
+				"cwd": "${workspaceFolder:FileCodeBox}",
+				"console": "integratedTerminal",
+				"internalConsoleOptions": "neverOpen",
+				"autoAttachChildProcesses": true,
+				"restart": true
+			}
+		],
+		"compounds": [
+			{
+				"name": "前后端同时启动",
+				"configurations": [
+					"Python Debugger: FastAPI",
+					"前端 Vite Dev Server"
+				],
+				"stopAll": true
+			}
+		]
+	}
+}

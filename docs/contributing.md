@@ -148,12 +148,21 @@ python -c "import apps.base.views, core.storage, main"
 pytest -q
 ```
 
-### 前端
+### 前端（pnpm workspace）
+
+命令在仓库根执行，包管理器统一为 pnpm（corepack 管理）：
 
 ```bash
-npm run type-check   # vue-tsc
-npm run build        # typecheck 通过 ≠ 能构建，必须真的 build
+corepack enable                 # 首次
+pnpm install --frozen-lockfile
+pnpm typecheck                  # vue-tsc
+pnpm build                      # typecheck 通过 ≠ 能构建，必须真的 build
+pnpm build:release              # 组装独立产物 dist/（后端 + web/，不入库）
 ```
+
+后端源码在 `server/`，调试期前后端分开运行（`cd server && python main.py` 起纯 API，
+根 `pnpm dev` 起前端 dev server）。只有 `pnpm build:release` 才会把两者组装成可独立运行的
+`dist/`，该目录是构建产物、已 gitignore，不需要也不应该提交。
 
 > 注意：`vue-tsc` 与 `@vue/compiler-sfc` 检查的规则集不同。
 > `<script setup>` 里写 `export` 时 typecheck 完全不报错，只有 build 会失败。

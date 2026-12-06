@@ -1,13 +1,7 @@
 <template>
-  <div class="p-6 overflow-y-auto custom-scrollbar">
-    <div class="mb-6">
-      <h2 class="text-2xl font-bold" :class="[isDarkMode ? 'text-white' : 'text-gray-800']">
-        {{ t('admin.unifiedManage.title') }}
-      </h2>
-    </div>
-
+  <div class="h-full p-6 flex flex-col overflow-hidden custom-scrollbar">
     <!-- Tab 切换 -->
-    <div class="mb-6 flex border-b" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+    <div class="mb-6 flex border-b shrink-0" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
       <button
         v-for="tab in tabs"
         :key="tab.key"
@@ -32,7 +26,7 @@
     </div>
 
     <!-- 搜索栏（共用） -->
-    <div class="mb-4 flex gap-3 flex-wrap items-center">
+    <div class="mb-4 flex gap-3 flex-wrap items-center shrink-0">
       <div class="relative flex-1 min-w-[12rem]">
         <input
           type="text"
@@ -119,7 +113,7 @@
     <!-- 保存视图预设的内联表单（不用弹窗：只有名字一个字段，弹层反而是负担） -->
     <div
       v-if="activeTab !== 'audit' && presetFormOpen"
-      class="mb-3 flex items-center gap-2"
+      class="mb-3 flex items-center gap-2 shrink-0"
     >
       <input
         v-model="presetNameDraft"
@@ -134,7 +128,7 @@
     </div>
 
     <!-- 汇总统计条（全站口径来自 /admin/file/summary；"本页"才按当前页算） -->
-    <div v-if="activeTab === 'files'" class="mb-3 flex items-center gap-4 flex-wrap text-sm" :class="[mutedTextColor]">
+    <div v-if="activeTab === 'files'" class="mb-3 flex items-center gap-4 flex-wrap text-sm shrink-0" :class="[mutedTextColor]">
       <span>{{ t('admin.unifiedManage.statsTotalFiles') }}：<b :class="[primaryTextClass]">{{ fileSummary.total }}</b></span>
       <span>{{ t('admin.unifiedManage.statusActive') }}：<b :class="[primaryTextClass]">{{ fileSummary.active_count }}</b></span>
       <span>{{ t('admin.unifiedManage.statusExpired') }}：<b :class="[primaryTextClass]">{{ fileSummary.expired_count }}</b></span>
@@ -153,7 +147,7 @@
       <span class="opacity-70">{{ t('admin.unifiedManage.statsRetrievals') }}（{{ t('admin.unifiedManage.thisPage') }}）：<b :class="[primaryTextClass]">{{ fileTotalUsed }}</b></span>
     </div>
     <!-- 收件箱统计条：全站口径（/admin/collection/summary），"本页"才按当前页算 -->
-    <div v-else-if="activeTab === 'collections'" class="mb-3 flex items-center gap-4 flex-wrap text-sm" :class="[mutedTextColor]">
+    <div v-else-if="activeTab === 'collections'" class="mb-3 flex items-center gap-4 flex-wrap text-sm shrink-0" :class="[mutedTextColor]">
       <span>{{ t('admin.unifiedManage.statsTotalCollections') }}：<b :class="[primaryTextClass]">{{ collectionSummary.total }}</b></span>
       <span>{{ t('admin.unifiedManage.statusActive') }}：<b :class="[primaryTextClass]">{{ collectionSummary.active_count }}</b></span>
       <span>{{ t('admin.unifiedManage.statusExpired') }}：<b :class="[primaryTextClass]">{{ collectionSummary.expired_count }}</b></span>
@@ -174,7 +168,7 @@
       <span class="opacity-70">{{ t('admin.unifiedManage.statsFiles') }}：<b :class="[primaryTextClass]">{{ collectionSummary.total_files }}</b></span>
     </div>
     <!-- 房间统计条：全站口径（/admin/room/summary）；在线人数只能按本页算 -->
-    <div v-else-if="activeTab === 'rooms'" class="mb-3 flex items-center gap-4 flex-wrap text-sm" :class="[mutedTextColor]">
+    <div v-else-if="activeTab === 'rooms'" class="mb-3 flex items-center gap-4 flex-wrap text-sm shrink-0" :class="[mutedTextColor]">
       <span>{{ t('admin.unifiedManage.statsTotalRooms') }}：<b :class="[primaryTextClass]">{{ roomSummary.total }}</b></span>
       <span>{{ t('admin.unifiedManage.statusActive') }}：<b :class="[primaryTextClass]">{{ roomSummary.active_count }}</b></span>
       <span>{{ t('admin.unifiedManage.statusExpired') }}：<b :class="[primaryTextClass]">{{ roomSummary.expired_count }}</b></span>
@@ -195,9 +189,9 @@
     </div>
 
     <!-- 文件列表 Tab -->
-    <div v-if="activeTab === 'files'">
+    <div v-if="activeTab === 'files'" class="flex-1 min-h-0 flex flex-col">
       <!-- 本地文件入口：浏览 data/local 下运维预置的文件，直接生成分享码 -->
-      <div class="mb-2 flex justify-end">
+      <div class="mb-2 flex justify-end shrink-0">
         <button
           @click="openLocalFiles"
           class="text-xs px-3 py-1.5 rounded-md border transition-colors flex items-center gap-1.5"
@@ -209,7 +203,7 @@
         </button>
       </div>
       <!-- 批量操作栏 -->
-      <div v-if="selectedFileIds.size > 0" class="mb-3 flex items-center gap-3 rounded-lg border px-4 py-2.5 flex-wrap"
+      <div v-if="selectedFileIds.size > 0" class="mb-3 flex items-center gap-3 rounded-lg border px-4 py-2.5 flex-wrap shrink-0"
         :class="[isDarkMode ? 'border-indigo-700 bg-indigo-900/20' : 'border-indigo-200 bg-indigo-50']">
         <span class="text-sm" :class="[isDarkMode ? 'text-indigo-300' : 'text-indigo-700']">
           {{ t('admin.unifiedManage.selectedCount', { count: selectedFileIds.size }) }}
@@ -229,8 +223,8 @@
       </div>
 
       <!-- 文件表格：名称 / 取件码 / 文件数 / 取件次数 / 状态 / 创建时间 / 过期时间 / 操作 -->
-      <div class="overflow-auto rounded-lg border max-h-[68vh] custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
-        <table class="min-w-full divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']">
+      <div class="overflow-auto rounded-lg border flex-1 min-h-0 custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+        <table class="min-w-full divide-y unified-table" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']" :style="{ '--sticky-head-bg': isDarkMode ? '#111827' : '#f9fafb' }">
           <thead class="sticky top-0 z-10" :class="[isDarkMode ? 'bg-gray-900' : 'bg-gray-50']">
             <tr>
               <th class="px-4 py-3 w-10">
@@ -332,7 +326,7 @@
         </table>
       </div>
 
-      <div class="mt-4 flex justify-between items-center flex-wrap gap-2">
+      <div class="mt-auto flex justify-between items-center flex-wrap gap-2 pt-3 shrink-0">
         <div class="flex items-center gap-2">
           <span class="text-sm" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
             {{ t('components.pagination.showing') }} {{ (fileParams.page - 1) * fileParams.size + 1 }}-{{ Math.min(fileParams.page * fileParams.size, fileParams.total) }} {{ t('components.pagination.of') }} {{ fileParams.total }} {{ t('components.pagination.total') }}
@@ -350,9 +344,9 @@
     </div>
 
     <!-- 收件箱列表 Tab -->
-    <div v-if="activeTab === 'collections'">
+    <div v-if="activeTab === 'collections'" class="flex-1 min-h-0 flex flex-col">
       <!-- 批量操作栏 -->
-      <div v-if="selectedCollectionIds.size > 0" class="mb-3 flex items-center gap-3 rounded-lg border px-4 py-2.5 flex-wrap"
+      <div v-if="selectedCollectionIds.size > 0" class="mb-3 flex items-center gap-3 rounded-lg border px-4 py-2.5 flex-wrap shrink-0"
         :class="[isDarkMode ? 'border-indigo-700 bg-indigo-900/20' : 'border-indigo-200 bg-indigo-50']">
         <span class="text-sm" :class="[isDarkMode ? 'text-indigo-300' : 'text-indigo-700']">
           {{ t('admin.unifiedManage.selectedCount', { count: selectedCollectionIds.size }) }}
@@ -370,8 +364,8 @@
 
       <!-- 收件箱表格：12 列挤在 880px 里会把「取件次数」压成一字一行，
            用 min-w + 表头 nowrap 顶开，横向滚动交给外层 overflow-auto -->
-      <div class="overflow-auto rounded-lg border max-h-[68vh] custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
-        <table class="w-full min-w-[1040px] divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']">
+      <div class="overflow-auto rounded-lg border flex-1 min-h-0 custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+        <table class="w-full min-w-[1040px] divide-y unified-table" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']" :style="{ '--sticky-head-bg': isDarkMode ? '#111827' : '#f9fafb' }">
           <thead class="sticky top-0 z-10" :class="[isDarkMode ? 'bg-gray-900' : 'bg-gray-50']">
             <tr class="whitespace-nowrap">
               <th class="px-4 py-3 w-10">
@@ -496,7 +490,7 @@
         </table>
       </div>
 
-      <div class="mt-4 flex justify-between items-center flex-wrap gap-2">
+      <div class="mt-auto flex justify-between items-center flex-wrap gap-2 pt-3 shrink-0">
         <div class="flex items-center gap-2">
           <span class="text-sm" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
             {{ t('components.pagination.showing') }} {{ (collectionParams.page - 1) * collectionParams.size + 1 }}-{{ Math.min(collectionParams.page * collectionParams.size, collectionParams.total) }} {{ t('components.pagination.of') }} {{ collectionParams.total }} {{ t('components.pagination.total') }}
@@ -514,9 +508,9 @@
     </div>
 
     <!-- 房间管理 Tab（聊天/传输/直连合并） -->
-    <div v-if="activeTab === 'rooms'">
+    <div v-if="activeTab === 'rooms'" class="flex-1 min-h-0 flex flex-col">
       <!-- 批量操作栏 -->
-      <div v-if="selectedRoomIds.size > 0" class="mb-3 flex items-center gap-3 rounded-lg border px-4 py-2.5 flex-wrap"
+      <div v-if="selectedRoomIds.size > 0" class="mb-3 flex items-center gap-3 rounded-lg border px-4 py-2.5 flex-wrap shrink-0"
         :class="[isDarkMode ? 'border-indigo-700 bg-indigo-900/20' : 'border-indigo-200 bg-indigo-50']">
         <span class="text-sm" :class="[isDarkMode ? 'text-indigo-300' : 'text-indigo-700']">
           {{ t('admin.unifiedManage.selectedCount', { count: selectedRoomIds.size }) }}
@@ -533,8 +527,8 @@
       </div>
 
       <!-- 房间表格：名称 / 房间码 / 访问人员 / 功能 / 状态 / 创建时间 / 过期时间 / 操作 -->
-      <div class="overflow-auto rounded-lg border max-h-[68vh] custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
-        <table class="min-w-full divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']">
+      <div class="overflow-auto rounded-lg border flex-1 min-h-0 custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+        <table class="min-w-full divide-y unified-table" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']" :style="{ '--sticky-head-bg': isDarkMode ? '#111827' : '#f9fafb' }">
           <thead class="sticky top-0 z-10" :class="[isDarkMode ? 'bg-gray-900' : 'bg-gray-50']">
             <tr>
               <th class="px-4 py-3 w-10">
@@ -652,7 +646,7 @@
         </table>
       </div>
 
-      <div class="mt-4 flex justify-between items-center flex-wrap gap-2">
+      <div class="mt-auto flex justify-between items-center flex-wrap gap-2 pt-3 shrink-0">
         <div class="flex items-center gap-2">
           <span class="text-sm" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
             {{ t('components.pagination.showing') }} {{ (roomParams.page - 1) * roomParams.size + 1 }}-{{ Math.min(roomParams.page * roomParams.size, roomParams.total) }} {{ t('components.pagination.of') }} {{ roomParams.total }} {{ t('components.pagination.total') }}
@@ -670,9 +664,9 @@
     </div>
 
     <!-- 审计日志 Tab -->
-    <div v-if="activeTab === 'audit'">
+    <div v-if="activeTab === 'audit'" class="flex-1 min-h-0 flex flex-col">
       <!-- 结果过滤 -->
-      <div class="mb-3 flex items-center gap-2 flex-wrap">
+      <div class="mb-3 flex items-center gap-2 flex-wrap shrink-0">
         <span class="text-sm" :class="[mutedTextColor]">{{ t('admin.unifiedManage.auditResult') }}</span>
         <ThemeDropdown
           :options="auditResultOptions"
@@ -691,8 +685,8 @@
         />
       </div>
 
-      <div class="overflow-x-auto rounded-xl border" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
-        <table class="min-w-full divide-y" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']">
+      <div class="overflow-auto rounded-xl border flex-1 min-h-0 custom-scrollbar" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+        <table class="min-w-full divide-y unified-table" :class="[isDarkMode ? 'divide-gray-700' : 'divide-gray-200']" :style="{ '--sticky-head-bg': isDarkMode ? '#111827' : '#f9fafb' }">
           <thead :class="[isDarkMode ? 'bg-gray-800' : 'bg-gray-50']">
             <tr>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider" :class="[mutedTextColor]">{{ t('admin.unifiedManage.auditTime') }}</th>
@@ -735,7 +729,7 @@
         </table>
       </div>
 
-      <div class="mt-4 flex justify-between items-center flex-wrap gap-2">
+      <div class="mt-auto flex justify-between items-center flex-wrap gap-2 pt-3 shrink-0">
         <div class="flex items-center gap-2">
           <span class="text-sm" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
             {{ t('components.pagination.showing') }} {{ (auditParams.page - 1) * auditParams.size + 1 }}-{{ Math.min(auditParams.page * auditParams.size, auditParams.total) }} {{ t('components.pagination.of') }} {{ auditParams.total }} {{ t('components.pagination.total') }}
@@ -2763,3 +2757,17 @@ onMounted(() => {
   loadRoomSummary()
 })
 </script>
+
+<style scoped>
+/*
+ * 表头常驻：sticky 放在 th 上而不是 thead 上，兼容更多浏览器。
+ * 背景必须设在 th 自身——thead 的背景会跟着表格内容滚走，
+ * 只给 thead 上 sticky 时会出现「表头浮着但文字透出下面的行」。
+ */
+.unified-table th {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: var(--sticky-head-bg, #f9fafb);
+}
+</style>

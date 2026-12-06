@@ -20,7 +20,7 @@ import {
   type FileSizeUnit
 } from '@/utils/config-form'
 
-type ConfigFlagKey = 'enableChunk' | 's3_proxy' | 'openUpload' | 'directRelayEnabled' | 'onedrive_proxy' | 'showAdminEntry' | 'fileMagicCheck' | 'mcpRequireToken'
+type ConfigFlagKey = 'enableChunk' | 's3_proxy' | 'openUpload' | 'directRelayEnabled' | 'onedrive_proxy' | 'showAdminEntry' | 'fileMagicCheck' | 'mcpRequireToken' | 'mcpEnabled' | 'mcpAllowShare' | 'mcpAllowCollection' | 'mcpAllowRoom'
 
 // 敏感字段：不向表单回显真实值，加载后置空（保存时空值表示不修改）
 // 注意：仅包含 ConfigState 中存在的字段

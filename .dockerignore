@@ -25,22 +25,36 @@ __pycache__
 htmlcov/
 
 # Environment files
-# 必须排除：Dockerfile 是 COPY . .，而 core/settings.py 启动时会读 .env。本地 .env 里
+# 必须排除：server/core/settings.py 启动时会读 BASE_DIR/.env。本地 .env 里
 # DB_HOST=127.0.0.1 指向宿主机，打进镜像后"容器默认连本机数据库"必然失败；同时它含
 # 数据库口令与管理员密钥，属于不该出现在镜像层里的东西。容器内配置一律走 -e / compose。
 .env
 .env.*
+server/.env
+server/.env.*
 
 # macOS
 .DS_Store
 ._*
 
-# Frontend source (built into frontend_dist, committed in repo)
-fcb-fronted/
+# Monorepo workspace（前端源码在构建阶段单独 COPY frontend/，这里只排除工具链产物）
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.dist_trash/
+frontend/dist_old/
+frontend/dist_old*/
+frontend/coverage/
+.pnpm-store/
 
-# Test files
+# 本地组装的独立产物目录：镜像由 multi-stage 自行构建，不带入本地 dist/
+dist/
+
+# Test files（后端在 server/ 下，测试不进运行时镜像）
 test_*.py
 tests/
+server/tests/
+server/pytest.ini
 
 # Data (should be mounted as volume)
 data/

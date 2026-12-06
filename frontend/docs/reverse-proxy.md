@@ -23,8 +23,9 @@ server {
     ssl_certificate_key /path/to/privkey.pem;
 
     # ---------- 生产（静态前端文件 + 后端 API） ----------
-    # 前端构建产物目录（npm run build 生成的 dist/）
-    root /opt/FileCodeBoxFronted/dist;
+    # 前端产物目录：pnpm build:release 组装的独立产物 dist/ 中的 web/
+    # 下面路径假设把 dist/ 部署到 /opt/filecodebox（与数据卷目录区分）
+    root /opt/filecodebox/web;
     index index.html;
 
     # SPA 回退（hash 路由通常不需要，但保留无妨）
@@ -74,7 +75,7 @@ server {
 ```caddy
 tfb.ylpxz.top {
     # 生产：静态前端 + 反向代理后端（Caddy 自动处理 WebSocket 升级，无需特殊配置）
-    root * /opt/FileCodeBoxFronted/dist
+    root * /opt/filecodebox/web
     try_files {path} /index.html
 
     # API 与 WS 统一转发到后端（Caddy 原生支持 WS，自动带 Upgrade 头）

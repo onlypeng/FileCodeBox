@@ -108,14 +108,25 @@ wss://direct.example.com     # 允许 wss:// https:// 或裸域名 example.com
 
 ```bash
 git clone https://github.com/onlypeng/FileCodeBox.git
-cd FileCodeBox
+cd FileCodeBox/server
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS: source .venv/bin/activate && pip install -r requirements.txt
 .venv/Scripts/python.exe main.py
 ```
 
-仓库已内置前端构建产物 `frontend_dist`，后端单端口同时提供 API 与页面，无需额外构建。
-改前端源码才需要 `npm run build` 后同步产物。
+后端源码在 `server/`，调试期前后端分开运行（上述命令起纯 API，无前端产物时回退主题模板）；
+前端 dev server 在仓库根执行 `pnpm install && pnpm dev`。
+
+正式运行或打包时，在仓库根执行 `corepack enable && pnpm install && pnpm build:release`，
+它会把 `server/` 与编译后的前端组装成独立产物目录 `dist/`（前端在 `dist/web/`），
+单端口同时提供 API 与页面：
+
+```bash
+cd dist && python main.py
+```
+
+镜像构建采用同样的 multi-stage：Node 阶段编译 `frontend/`、Python 阶段组装后端 + web/，
+无需预先提交任何构建产物（`dist/` 已 gitignore）。
 
 
 ## 使用方法

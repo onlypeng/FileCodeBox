@@ -3,7 +3,7 @@
     class="h-[calc(100vh-60px)] supports-[height:100dvh]:h-[calc(100dvh-60px)] min-h-0 flex items-center justify-center p-4 overflow-hidden transition-colors duration-300"
   >
     <div
-      class="rounded-3xl shadow-2xl overflow-hidden border w-full max-w-2xl flex flex-col transition-colors duration-300 relative h-[min(94%,760px)]"
+      class="glass-surface rounded-3xl shadow-2xl overflow-hidden border w-full max-w-2xl flex flex-col transition-colors duration-300 relative h-[min(94%,760px)]"
       :class="[
         isDarkMode
           ? 'bg-white bg-opacity-10 backdrop-filter backdrop-blur-xl border-gray-700'
@@ -805,9 +805,7 @@
             isDarkMode ? 'bg-gray-800 border-gray-600 text-white placeholder-gray-400' : 'bg-white border-gray-300 text-gray-900 placeholder-gray-400'
           ]"
         />
-        <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-          {{ t('direct.nickname.hint') }}
-        </p>
+        <HelpTooltip :text="t('direct.nickname.hint')" :summary="t('hintBrief.nickname')" class="mt-1" />
       </div>
       <template #footer>
         <button
@@ -831,9 +829,7 @@
       @close="cancelQuality"
     >
       <div class="space-y-2">
-        <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-          {{ t('direct.quality.hint') }}
-        </p>
+        <HelpTooltip :text="t('direct.quality.hint')" :summary="t('hintBrief.quality')" class="mt-1" />
         <!-- 视频流质量：下拉列表（向下展开，弹窗已允许溢出） -->
         <ThemeDropdown
           :options="qualityOptions"
@@ -884,13 +880,7 @@
           >
             {{ t('direct.quality.cameraSingleOnly') }}
           </p>
-          <p
-            v-if="multiCameraMode"
-            class="text-[11px]"
-            :class="[isDarkMode ? 'text-indigo-400' : 'text-indigo-600']"
-          >
-            {{ t('direct.quality.cameraMultiHint') }}
-          </p>
+          <HelpTooltip :text="t('direct.quality.cameraMultiHint')" :summary="t('hintBrief.cameraMulti')" class="mt-1" />
         </div>
 
         <!-- 视频共享配置：实时预览（确认后按档位共享，预览即所得）。
@@ -1063,9 +1053,7 @@
               @click="saveSettingsNickname"
             >{{ t('direct.settings.save') }}</button>
           </div>
-          <p class="mt-1.5 text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-            {{ t('direct.settings.nicknameHint') }}
-          </p>
+          <HelpTooltip :text="t('direct.settings.nicknameHint')" :summary="t('hintBrief.nickname')" class="mt-1" />
         </div>
 
         <div class="pt-4 border-t" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
@@ -1076,9 +1064,7 @@
             :disabled-text="t('direct.settings.off')"
             @toggle="promptLateDownload = !promptLateDownload"
           />
-          <p class="mt-1.5 text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-            {{ t('direct.settings.promptHint') }}
-          </p>
+          <HelpTooltip :text="t('direct.settings.promptHint')" :summary="t('hintBrief.prompt')" class="mt-1" />
         </div>
 
         <div class="pt-4 border-t" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
@@ -1088,9 +1074,7 @@
             :class="[isDarkMode ? 'bg-gray-700 text-gray-200 hover:bg-gray-600' : 'bg-gray-100 text-gray-700 hover:bg-gray-200']"
             @click="resetPromptedFiles"
           >{{ t('direct.settings.resetPrompted') }}</button>
-          <p class="mt-1.5 text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-            {{ t('direct.settings.resetPromptedHint') }}
-          </p>
+          <HelpTooltip :text="t('direct.settings.resetPromptedHint')" :summary="t('hintBrief.resetPrompted')" class="mt-1" />
         </div>
       </div>
     </BaseModal>
@@ -1162,6 +1146,7 @@ import {
 import { useConfirmStore } from '@/stores/confirmStore'
 import { readPreference, writePreference } from '@/utils/preference-storage'
 import type { DirectChatItem, RoomCacheRow } from '@/types/direct'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const props = defineProps<{ code: string }>()
 

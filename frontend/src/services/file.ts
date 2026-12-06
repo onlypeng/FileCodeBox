@@ -57,11 +57,10 @@ export class FileService {
    * 多文件（也可传单文件）上传并指定过期方式。
    *
    * `files` 字段名不能写成 `file`：后端按列表接收，写成单数只会收到第一个。
-   * `remark` / `accessCode` 为空时整个字段都**不带**（而不是传空串），
+   * `remark` 为空时整个字段都**不带**（而不是传空串），
    * 这样后端不会把一个被显式设为空串的值覆盖掉默认。
    *
    * @param expireStyle day/hour/minute/count/forever，需与 expireValue 配套
-   * @param accessCode 二次口令；留空表示不设口令
    */
   static async uploadFiles(
     files: File[],
@@ -69,7 +68,6 @@ export class FileService {
     expireStyle: string = 'day',
     onProgress?: (progress: UploadProgress) => void,
     remark?: string,
-    accessCode?: string
   ): Promise<ApiResponse<FileUploadResponse>> {
     const formData = new FormData()
     for (const file of files) {
@@ -79,9 +77,6 @@ export class FileService {
     formData.append('expire_style', expireStyle)
     if (remark) {
       formData.append('remark', remark)
-    }
-    if (accessCode) {
-      formData.append('access_code', accessCode)
     }
 
     return api.post('/share/file/', formData, multipartUploadConfig(onProgress))
@@ -131,7 +126,6 @@ export class FileService {
         expire_value: request.expire_value,
         expire_style: request.expire_style,
         remark: request.remark || '',
-        access_code: request.access_code || ''
       }
     )
   }
@@ -143,22 +137,20 @@ export class FileService {
    * 因此它只能用在用户确实要开始下载这一步；只想刷新剩余次数/文件列表/是否过期时
    * 请用 `getFileInfo`（只读）。误用会让用户在记录页点一下"查看"就少一次。
    *
-   * @param accessCode 二次口令。口令校验通过后服务端会在响应里下发短期 `accessKey`，
    *                   后续下载单项/打包都要带上它（见 `CollectionService.getMultiFileDownloadUrl`）
    */
-  static async selectFile(code: string, accessCode?: string): Promise<ApiResponse<ShareSelectResponse>> {
-    return api.post('/share/select/', { code, access_code: accessCode || '' })
+  static async selectFile(code: string): Promise<ApiResponse<ShareSelectResponse>> {
+    return api.post('/share/select/', { code })
   }
 
   /** 只读查询文件分享详情（不消耗取件次数），供记录查看刷新剩余次数/文件列表/过期状态 */
   static async getFileInfo(
     code: string,
-    options?: { accessCode?: string; ownerToken?: string }
+    options?: { ownerToken?: string }
   ): Promise<ApiResponse<ShareSelectResponse>> {
     return api.get('/share/select/info/', {
       params: {
         code,
-        access_code: options?.accessCode || '',
         owner_token: options?.ownerToken || ''
       }
     })

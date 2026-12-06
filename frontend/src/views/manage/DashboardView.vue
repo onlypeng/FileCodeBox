@@ -1,12 +1,6 @@
 <template>
   <div class="p-6 overflow-y-auto custom-scrollbar">
-    <div class="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <p class="text-sm" :class="[mutedTextClass]">FileCodeBox Admin</p>
-        <h2 class="text-2xl font-bold" :class="[primaryTextClass]">
-          {{ t('admin.dashboard.title') }}
-        </h2>
-      </div>
+    <div class="mb-6 flex justify-end">
       <button
         type="button"
         :disabled="isLoading"
@@ -46,12 +40,32 @@
 
     <template v-else>
 
+    <!-- Tab 切换：与统一管理页一致的样式，三个分组改为互斥切换 -->
+    <div class="mb-6 flex border-b" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        type="button"
+        @click="activeGroup = tab.key"
+        class="px-6 py-3 text-sm font-medium transition-colors duration-200 border-b-2 -mb-px"
+        :class="[
+          activeGroup === tab.key ? 'border-indigo-500' : 'border-transparent hover:text-gray-600',
+          isDarkMode
+            ? activeGroup === tab.key
+              ? 'text-indigo-400'
+              : 'text-gray-400 hover:text-gray-200'
+            : activeGroup === tab.key
+              ? 'text-indigo-600'
+              : 'text-gray-500 hover:text-gray-700'
+        ]"
+      >
+        <component :is="tab.icon" class="w-4 h-4 inline mr-2" />
+        {{ t(tab.labelKey) }}
+      </button>
+    </div>
+
     <!-- ============ 文件分组 ============ -->
-    <CollapsiblePanel v-model:open="openGroups.files">
-      <template #header>
-        <GroupHeader :icon="FilesIcon" :title="t('admin.dashboard.fileGroup')" :desc="t('admin.dashboard.groupFilesDesc')" tone="indigo" />
-      </template>
-      <div class="space-y-6">
+    <div v-if="activeGroup === 'files'" class="space-y-6">
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatCard
@@ -318,15 +332,10 @@
           </div>
         </section>
       </div>
-      </div>
-    </CollapsiblePanel>
+    </div>
 
     <!-- ============ 收件箱分组 ============ -->
-    <CollapsiblePanel v-model:open="openGroups.inbox" class="mt-6">
-      <template #header>
-        <GroupHeader :icon="InboxIcon" :title="t('admin.dashboard.inboxGroup')" :desc="t('admin.dashboard.groupInboxDesc')" tone="pink" />
-      </template>
-      <div class="space-y-6">
+    <div v-else-if="activeGroup === 'inbox'" class="space-y-6">
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatCard
@@ -482,15 +491,10 @@
           </div>
         </section>
       </div>
-      </div>
-    </CollapsiblePanel>
+    </div>
 
     <!-- ============ 直传房间分组 ============ -->
-    <CollapsiblePanel v-model:open="openGroups.direct" class="mt-6">
-      <template #header>
-        <GroupHeader :icon="ArrowLeftRightIcon" :title="t('admin.dashboard.directGroup')" :desc="t('admin.dashboard.groupDirectDesc')" tone="cyan" />
-      </template>
-      <div class="space-y-6">
+    <div v-else-if="activeGroup === 'direct'" class="space-y-6">
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatCard
@@ -516,8 +520,7 @@
           </template>
         </StatCard>
       </div>
-      </div>
-    </CollapsiblePanel>
+    </div>
 
     </template>
   </div>
@@ -536,7 +539,7 @@
  * 不引图表库：占比条用 CSS 宽度即可表达；最近分享默认只显示 5 条保持首屏紧凑；
  * 不自动轮询，数据由 useDashboardStats 在进入页面/手动刷新时拉取。
  */
-import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
+import { computed, defineComponent, h, onMounted, ref } from 'vue'
 import type { Component, PropType } from 'vue'
 import {
   ActivityIcon,
@@ -554,7 +557,6 @@ import {
 } from 'lucide-vue-next'
 import StatCard from '@/components/common/StatCard.vue'
 import ThemeDropdown from '@/components/common/ThemeDropdown.vue'
-import CollapsiblePanel from '@/components/common/CollapsiblePanel.vue'
 import { useDashboardStats, useInjectedDarkMode } from '@/composables'
 import { useI18n } from 'vue-i18n'
 import { formatFileSize, formatTimestamp } from '@/utils/common'
@@ -563,35 +565,18 @@ const isDarkMode = useInjectedDarkMode()
 const { t } = useI18n()
 const { dashboardData, isLoading, loadError, fetchDashboardData } = useDashboardStats()
 
-// ============ 分组抽屉的展开状态 ============
+// ============ 分组 Tab ============
 //
-// 三组（文件 / 收件箱 / 直传房间）各自 2~4 个面板，全展开要滚两屏；
-// 默认只展开第一组，其余按需点开。状态持久化到 localStorage：
-// 管理员若习惯先看房间，下次进来不用每次都点。
-// 与设置页一致：坏数据回退默认，绝不因为一个字符串解析失败把页面搞空。
-const DASHBOARD_OPEN_KEY = 'admin_dashboard_open_groups'
-const defaultOpenGroups = (): Record<string, boolean> => ({
-  files: true,
-  inbox: false,
-  direct: false,
-})
-const openGroups = ref<Record<string, boolean>>(defaultOpenGroups())
-
-const loadOpenGroups = () => {
-  try {
-    const raw = localStorage.getItem(DASHBOARD_OPEN_KEY)
-    if (!raw) return
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') return
-    const next = defaultOpenGroups()
-    Object.keys(next).forEach((key) => {
-      if (typeof parsed[key] === 'boolean') next[key] = parsed[key]
-    })
-    openGroups.value = next
-  } catch {
-    // 隐私模式 / 坏数据：保持默认
-  }
-}
+// 三个统计分组改为互斥 tab（与统一管理页同款样式）：同时只渲染一组，
+// 避免全展开要滚两屏。切走再切回不保留滚动位置，但统计来自共享 store，
+// 不会重新打接口。默认展示文件组。
+type GroupKey = 'files' | 'inbox' | 'direct'
+const activeGroup = ref<GroupKey>('files')
+const tabs: Array<{ key: GroupKey; icon: Component; labelKey: string }> = [
+  { key: 'files', icon: FilesIcon, labelKey: 'admin.dashboard.fileGroup' },
+  { key: 'inbox', icon: InboxIcon, labelKey: 'admin.dashboard.inboxGroup' },
+  { key: 'direct', icon: ArrowLeftRightIcon, labelKey: 'admin.dashboard.directGroup' },
+]
 
 /** 最近分享显示条数：默认 5 条（紧凑），可切换 10 条查看全部 */
 const recentFilesLimit = ref(5)
@@ -644,46 +629,6 @@ const formatCreatedAt = (value: string | null) => {
   if (!value) return '-'
   return formatTimestamp(value, 'datetime')
 }
-
-const GroupHeader = defineComponent({
-  name: 'GroupHeader',
-  props: {
-    // lucide 图标为函数组件，运行时类型需同时接受 Object 与 Function
-    icon: { type: [Object, Function] as PropType<Component>, required: true },
-    title: { type: String, required: true },
-    desc: { type: String, required: true },
-    tone: {
-      type: String as PropType<'indigo' | 'pink' | 'cyan'>,
-      required: true
-    }
-  },
-  setup(props) {
-    const accentClass = computed(() => {
-      const map = {
-        indigo: isDarkMode.value ? 'text-indigo-300 bg-indigo-900/60' : 'text-indigo-600 bg-indigo-100',
-        pink: isDarkMode.value ? 'text-pink-300 bg-pink-900/60' : 'text-pink-600 bg-pink-100',
-        cyan: isDarkMode.value ? 'text-cyan-300 bg-cyan-900/60' : 'text-cyan-600 bg-cyan-100'
-      }
-      return map[props.tone]
-    })
-    const barClass = computed(() => {
-      const map = { indigo: 'bg-indigo-500', pink: 'bg-pink-500', cyan: 'bg-cyan-500' }
-      return map[props.tone]
-    })
-
-    return () =>
-      h('div', { class: 'flex items-center gap-3' }, [
-        h('div', { class: ['h-9 w-1.5 rounded-full', barClass.value] }),
-        h('div', { class: ['flex h-11 w-11 items-center justify-center rounded-xl', accentClass.value] }, [
-          h(props.icon, { class: 'h-5 w-5' })
-        ]),
-        h('div', {}, [
-          h('h3', { class: 'text-lg font-semibold text-gray-900 dark:text-white' }, props.title),
-          h('p', { class: 'text-sm text-gray-500 dark:text-gray-400' }, props.desc)
-        ])
-      ])
-  }
-})
 
 const MetricProgress = defineComponent({
   name: 'MetricProgress',
@@ -758,19 +703,6 @@ const PolicyRow = defineComponent({
 })
 
 onMounted(() => {
-  loadOpenGroups()
   void fetchDashboardData()
 })
-
-watch(
-  openGroups,
-  (value) => {
-    try {
-      localStorage.setItem(DASHBOARD_OPEN_KEY, JSON.stringify(value))
-    } catch {
-      // 隐私模式下写不进去，属于可接受降级
-    }
-  },
-  { deep: true }
-)
 </script>

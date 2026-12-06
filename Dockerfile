@@ -1,12 +1,34 @@
-# 最终阶段：仅 Python 运行时（前端构建产物已随仓库内置在 frontend_dist，无需联网构建前端）
+# 阶段 1：前端构建（monorepo workspace）
+# 前端源码与后端同仓，构建期由 pnpm 统一解析 workspace 依赖，不依赖任何入库产物。
+FROM node:20-alpine AS frontend-builder
+WORKDIR /build
+
+# corepack 随 node:20 镜像内置，按根 package.json 的 packageManager 字段锁定 pnpm 版本。
+RUN corepack enable
+
+# 先复制 workspace 清单与锁文件，利用 Docker 层缓存：依赖不变时跳过重复安装。
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY frontend/package.json ./frontend/
+RUN pnpm install --frozen-lockfile
+
+# 复制前端源码并构建，产物落在 /build/frontend/dist。
+COPY frontend ./frontend
+RUN pnpm --filter @filecodebox/frontend build
+
+# 阶段 2：Python 运行时（最终镜像）
 FROM python:3.12-slim-bookworm
 LABEL author="onlypeng"
 LABEL maintainer="onlypeng"
 
+# /app 就是独立产物根：后端源码在根，前端产物在 web/，形态与本地 dist/ 完全一致。
+# BASE_DIR = 自身上两级 = /app，VERSION = /app/VERSION，路径逻辑在两种产物形态下通用。
 WORKDIR /app
 
-# 复制项目文件（通过 .dockerignore 排除不必要的文件；frontend_dist 包含最新前端构建产物）
-COPY . .
+# 后端源码（.dockerignore 已排除 server/tests、缓存与本地 .env）。
+COPY server/ ./
+
+# 注入前端编译产物到 web/（对应后端 BASE_DIR / "web"）。
+COPY --from=frontend-builder /build/frontend/dist ./web
 
 # 设置时区
 RUN ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
@@ -24,6 +46,10 @@ RUN python -c "import uvicorn, websockets; print('websocket protocol OK')"
 # 镜像照样跑 SQLite，等运维把 DB_TYPE 改成 mysql 后启动直接 ModuleNotFoundError，
 # 而那一刻通常正在生产环境切库。所以和 websockets 一样在构建阶段就断言。
 RUN python -c "import asyncmy; print('mysql driver OK')"
+
+# 构建期自检：前端产物与后端入口必须就位，否则镜像会打出没有界面的空壳。
+RUN test -f /app/web/index.html && echo "frontend bundle OK"
+RUN test -f /app/main.py && echo "backend entrypoint OK"
 
 # 环境变量配置
 # JWT_SECRET: 签名密钥，设置后修改管理员密码不会使已登录 Token 失效（留空则回退到管理员口令）
@@ -45,7 +71,7 @@ EXPOSE 12345
 # 生产环境启动命令
 # 注意：forwarded-allow-ips 仅信任回环地址的转发头，防止客户端伪造 X-Forwarded-For 绕过 IP 限流
 # 若部署在反向代理之后，请将代理地址加入 --forwarded-allow-ips 白名单
-# 前端：后端启动时自动优先 serve /app/frontend_dist（Vue3 构建产物），缺失时回退 themes/
+# 前端：后端启动时自动优先 serve /app/web（构建期注入的 Vue3 产物），缺失时回退 themes/
 CMD uvicorn main:app \
     --host $HOST \
     --port $PORT \

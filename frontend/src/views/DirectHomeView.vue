@@ -3,7 +3,7 @@
     class="min-h-screen flex items-center justify-center p-4 overflow-hidden transition-colors duration-300"
   >
     <div
-      class="rounded-3xl shadow-2xl overflow-hidden border w-full max-w-md transition-colors duration-300"
+      class="glass-surface rounded-3xl shadow-2xl overflow-hidden border w-full max-w-md transition-colors duration-300"
       :class="[
         isDarkMode
           ? 'bg-white bg-opacity-10 backdrop-filter backdrop-blur-xl border-gray-700'
@@ -64,9 +64,7 @@
               <span class="block text-sm font-medium" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-800']">
                 {{ t('direct.create.saveMessagesLabel') }}
               </span>
-              <span class="block text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                {{ t('direct.create.saveMessagesHint') }}
-              </span>
+              <HelpTooltip :text="t('direct.create.saveMessagesHint')" :summary="t('hintBrief.saveMessages')" class="mt-0.5" />
             </span>
           </label>
 
@@ -79,9 +77,7 @@
               <span class="block text-sm font-medium" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-800']">
                 {{ t('direct.create.cacheEnabledLabel') }}
               </span>
-              <span class="block text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                {{ t('direct.create.cacheEnabledHint') }}
-              </span>
+              <HelpTooltip :text="t('direct.create.cacheEnabledHint')" :summary="t('hintBrief.cacheEnabled')" class="mt-0.5" />
             </span>
           </label>
           <button
@@ -93,9 +89,7 @@
           </button>
         </form>
 
-        <p class="text-center text-xs mt-6" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-          {{ t('direct.create.joinHint') }}
-        </p>
+        <HelpTooltip :text="t('direct.create.joinHint')" :summary="t('hintBrief.join')" class="mt-1" />
       </div>
     </div>
 
@@ -149,6 +143,7 @@ import { useFileDataStore } from '@/stores/fileData'
 import { buildAppUrl } from '@/utils/share-url'
 import { readPreference } from '@/utils/preference-storage'
 import type { DirectRoomInfo } from '@/types/direct'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const isDarkMode = inject('isDarkMode')
 const { t } = useI18n()

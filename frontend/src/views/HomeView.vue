@@ -2,16 +2,10 @@
   <div
     class="relative min-h-screen flex items-center justify-center p-4 overflow-hidden transition-colors duration-300"
   >
-    <!-- 首页背景图：后台配了 background 才渲染，opacity 是背景层不透明度。
-         之前只在服务端主题模板里替换占位符，dist 产物没有它们，Vue 前端拿不到。 -->
-    <div
-      v-if="backgroundImage"
-      class="absolute inset-0 -z-10 bg-center bg-cover bg-no-repeat"
-      :style="{ backgroundImage: `url(${backgroundImage})`, opacity: backgroundOpacity }"
-    ></div>
+    <!-- 背景图由 App.vue 全局挂载，所有页面共用一层；首页只负责自己的卡片 -->
     <div class="w-full max-w-md relative z-10">
       <div
-        class="rounded-3xl shadow-2xl overflow-hidden border transform transition-all duration-300"
+        class="glass-surface rounded-3xl shadow-2xl overflow-hidden border transform transition-all duration-300"
         :class="[
           isDarkMode
             ? 'bg-gray-800 bg-opacity-50 backdrop-filter backdrop-blur-xl border-gray-700'
@@ -233,14 +227,6 @@
       @close="directRoomModalCode = ''"
       @enter-room="enterDirectRoomFromModal"
     />
-    <!-- 提取口令输入（该分享设置了二次口令，取件时补输） -->
-    <AccessCodeDialog
-      :visible="accessDialogVisible"
-      :loading="accessDialogLoading"
-      :error="accessDialogError"
-      @submit="submitAccessCode"
-      @cancel="cancelAccessCode"
-    />
   </div>
 </template>
 
@@ -249,16 +235,14 @@
  * 首页：取件入口 + 四类本地记录（收件/发件/收件箱/房间）的统一查看。
  *
  * ## 容易踩坑：取件流程在本页，不在 useRetrieveFlow
- * retrieveCode、口令重试弹窗、403 判定、多文件/文本/收件箱分支、按次过期的剩余次数
+ * retrieveCode、多文件/文本/收件箱分支、按次过期的剩余次数
  * 都是页面自己的状态；useRetrieveFlow 只是被当作无状态请求方法集合
  * （checkCodeType / getRetrieveInfo / selectFile …）。要改取件交互请改本页，
  * 别去改 composable，否则会出现"两边各有一半状态"的割裂。
  *
  * ## 边界
- * 仅带 ?retrieve=/?code= 的链接在 onMounted 自动查一次，手动输入必须点查询；
- * 口令需求的判定依赖后端 403 detail 含「提取口令」字样，属于字符串契约。
+ * 仅带 ?retrieve=/?code= 的链接在 onMounted 自动查一次，手动输入必须点查询。
  */
-import { isAccessCodeRequiredError } from '@/utils/access-code-error'
 import { inject, ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -282,7 +266,6 @@ import DirectRoomInfoModal from '@/components/common/DirectRoomInfoModal.vue'
 import MultiFileRetrieveModal from '@/components/common/MultiFileRetrieveModal.vue'
 import SuccessModal from '@/components/common/SuccessModal.vue'
 import ContentPreviewModal from '@/components/common/ContentPreviewModal.vue'
-import AccessCodeDialog from '@/components/common/AccessCodeDialog.vue'
 import { useRetrieveFlow, useRetrieveUrls, useSendFlow, useClipboard } from '@/composables'
 import type { ApiResponse } from '@/types'
 import { useConfigStore } from '@/stores/configStore'
@@ -305,22 +288,6 @@ const alertStore = useAlertStore()
 const confirmStore = useConfirmStore()
 const fileStore = useFileDataStore()
 const { config } = storeToRefs(configStore)
-
-// 首页背景图：后台「站点设置」里配置的 URL。虽然只有管理员能改，仍按不可信字符串
-// 处理——只接受 http(s) 与站内相对路径，挡掉 javascript:/data: 这类伪协议，
-// 避免后台配置被篡改后顺着 CSS url() 进到页面上下文。
-const backgroundImage = computed(() => {
-  const raw = String(config.value.background || '').trim()
-  if (!raw || /^(javascript|data|vbscript|file):/i.test(raw)) return ''
-  return raw
-})
-
-// opacity 是背景层不透明度（1 = 完全不遮挡）。夹紧到 0~1，
-// 避免后台填了越界值把首页刷成一块纯色。
-const backgroundOpacity = computed(() => {
-  const v = Number(config.value.opacity)
-  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.9
-})
 
 // 后台入口开关：只有后台明确把它存成 0 才隐藏。
 // 用"等于 0 才隐藏"而不是真值判断，是因为这个值可能来自旧版 localStorage（undefined）
@@ -352,48 +319,6 @@ const renderedContent = ref('')
 const isMultiFile = ref(false)
 const multiFileItems = ref<Array<MultiFileItem & { sizeText?: string }>>([])
 const multiFileCode = ref('')
-
-// ===== 提取口令（二次口令）取件 =====
-const accessDialogVisible = ref(false)
-const accessDialogError = ref('')
-const accessDialogLoading = ref(false)
-/** 待取件的码（主输入框在 finally 里会被清空） */
-const pendingAccessCode = ref('')
-/** 用户在弹窗里补输的口令：随下次 selectFile 一起提交 */
-const retryAccessCode = ref('')
-/** 设了口令的多文件分享：取件成功后拿到的短期下载 token（单项/打包下载要带上） */
-const multiFileAccessKey = ref('')
-
-// 判定统一放到 utils/access-code-error，避免两处各自维护一份随文案变化的字符串契约
-
-/** 提交口令：把码和口令重新灌回取件入口再走一遍完整流程 */
-const submitAccessCode = async (value: string) => {
-  const trimmed = (value || '').trim()
-  if (!trimmed) {
-    accessDialogError.value = t('retrieve.accessCode.required')
-    return
-  }
-  accessDialogLoading.value = true
-  accessDialogError.value = ''
-  try {
-    retrieveCode.value = pendingAccessCode.value
-    retryAccessCode.value = trimmed
-    await handleRetrieveSubmit()
-    // 口令错误时 handleRetrieveSubmit 会重新打开弹窗并带上错误文案
-    if (!accessDialogVisible.value) {
-      pendingAccessCode.value = ''
-    }
-  } finally {
-    accessDialogLoading.value = false
-  }
-}
-
-const cancelAccessCode = () => {
-  accessDialogVisible.value = false
-  accessDialogError.value = ''
-  pendingAccessCode.value = ''
-  retryAccessCode.value = ''
-}
 
 // 多文件弹窗
 const showMultiFileModal = ref(false)
@@ -586,8 +511,8 @@ const handleRetrieveSubmit = async () => {
       }
     }
 
-    // 普通文件码 → 内联展示结果（retryAccessCode：用户在口令弹窗补输的口令）
-    const res = await retrieveFlow.selectFile(retrieveCode.value, retryAccessCode.value)
+    // 普通文件码 → 内联展示结果
+    const res = await retrieveFlow.selectFile(retrieveCode.value)
     if (res.code === 200 && res.detail) {
       const detail = res.detail as {
         code: string
@@ -607,8 +532,6 @@ const handleRetrieveSubmit = async () => {
         isMultiFile.value = true
         multiFileItems.value = detail.items
         multiFileCode.value = detail.code
-        // 口令保护的分享：多文件单项/打包下载需带短期 token
-        multiFileAccessKey.value = (detail as { access_key?: string }).access_key || ''
         multiFileDate.value = (detail as any).created_at
           ? new Date((detail as any).created_at).toLocaleString()
           : new Date().toLocaleString()
@@ -681,11 +604,6 @@ const handleRetrieveSubmit = async () => {
         nextTick(() => { showMultiFileModal.value = true })
       }
       alertStore.showAlert(t('retrieve.messages.retrieveSuccess'), 'success')
-      // 取件成功：关闭口令弹窗并清掉临时口令（避免带到下一次取件）
-      accessDialogVisible.value = false
-      accessDialogError.value = ''
-      pendingAccessCode.value = ''
-      retryAccessCode.value = ''
     } else {
       // 识别过期错误，给出明确提示
       const detail = String(res.detail || '')
@@ -697,14 +615,6 @@ const handleRetrieveSubmit = async () => {
     }
   } catch (err: unknown) {
     const errorMessage = getErrorMessage(err, t('retrieve.messages.unknownError'))
-    // 提取口令：不弹错误提示，直接引导补输口令后重试
-    if (isAccessCodeRequiredError(err)) {
-      // 二次打开（= 上次口令不对）时把服务端文案带进弹窗，首次不重复提示
-      accessDialogError.value = accessDialogVisible.value ? errorMessage : ''
-      pendingAccessCode.value = retrieveCode.value
-      accessDialogVisible.value = true
-      return
-    }
     // 捕获 HTTP 410 过期异常
     if (String(errorMessage).includes('过期') || String(errorMessage).includes('410')) {
       alertStore.showAlert(t('fileDetail.expired') || '该取件码已过期', 'error')
@@ -774,7 +684,7 @@ const downloadMultiFileItem = (itemId: number) => {
   if (isCollectionRetrieve.value && collectionCodeForDownload.value) {
     void downloadFile(retrieveUrls.getDownloadUrl(itemId, collectionCodeForDownload.value), filename, { expiredMessage: t('collection.retrieve.expired') || '收件箱已过期' })
   } else {
-    void downloadFile(retrieveUrls.getMultiFileDownloadUrl(itemId, multiFileCode.value, multiFileAccessKey.value), filename, {
+    void downloadFile(retrieveUrls.getMultiFileDownloadUrl(itemId, multiFileCode.value), filename, {
       isExpired: isRecordExpired(multiFileExpiredAt.value, multiFileExpireStyle.value),
       expiredMessage: t('fileDetail.expired')
     })
@@ -786,7 +696,7 @@ const downloadMultiFileZip = () => {
   if (isCollectionRetrieve.value && collectionCodeForDownload.value) {
     void downloadFile(retrieveUrls.getZipDownloadUrl(collectionCodeForDownload.value), undefined, { expiredMessage: t('collection.retrieve.expired') || '收件箱已过期' })
   } else {
-    void downloadFile(retrieveUrls.getMultiFileZipUrl(multiFileCode.value, multiFileAccessKey.value), `${multiFileCode.value}.zip`, {
+    void downloadFile(retrieveUrls.getMultiFileZipUrl(multiFileCode.value), `${multiFileCode.value}.zip`, {
       isExpired: isRecordExpired(multiFileExpiredAt.value, multiFileExpireStyle.value),
       expiredMessage: t('fileDetail.expired')
     })

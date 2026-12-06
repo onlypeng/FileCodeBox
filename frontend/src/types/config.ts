@@ -55,6 +55,12 @@ export interface ConfigState {
   expiredRetentionStyle: string
   expiredRetentionValue: number
   opacity: number
+  /** 页面磨砂玻璃样式：0=实色卡片；1=磨砂（半透明+模糊）；2=半透明（不模糊） */
+  glassEffect: number
+  /** 磨砂模糊半径（px，1~30） */
+  glassBlur: number
+  /** 磨砂卡片不透明度（0.1~1） */
+  glassOpacity: number
   enableChunk: number
   /** 上传分片大小（MB，默认 5；仅 enableChunk=1 时分片上传生效） */
   uploadChunkSize: number
@@ -120,6 +126,20 @@ export interface ConfigState {
   fileMagicCheck: number
   /** MCP（/mcp）是否强制要求管理员 Token（1=必须/0=跟随游客上传策略） */
   mcpRequireToken: number
+  /** MCP 接入总开关（1=启用/0=关闭，关闭后 tools/call 全部拒绝） */
+  mcpEnabled: number
+  /** MCP 独立接入口令哈希（脱敏占位符 ****** = 已配置；空 = 未配置） */
+  mcpAccessTokenHash: string
+  /** MCP 能力授权：文件分享 */
+  mcpAllowShare: number
+  /** MCP 能力授权：收件箱（创建 + 投递） */
+  mcpAllowCollection: number
+  /** MCP 能力授权：临时房间创建 */
+  mcpAllowRoom: number
+  /** MCP IP 白名单（逗号分隔，支持 CIDR；空 = 不限制） */
+  mcpIpWhitelist: string
+  /** MCP 每 IP 每分钟调用上限（0 = 不限） */
+  mcpRateLimitPerMinute: number
   /** 后台登录 Token 有效期（天，1~365；只影响新签发的 Token） */
   adminSessionExpireDays: number
   /** 共享域名：生成对外分享链接时使用的站点地址（留空 = 使用当前访问地址） */

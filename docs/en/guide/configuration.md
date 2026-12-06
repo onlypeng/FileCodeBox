@@ -24,8 +24,11 @@ environment variables and restart.
 | `robotsText` | string | `User-agent: *\nDisallow: /` | robots.txt content |
 | `showAdminEntry` | int | `1` | Show the "Admin Panel" icon entry at the bottom of the home page (1 = yes). Hides the entry only — auth is unchanged, `/#/login` still works |
 | `showAdminAddr` | int | `0` | Legacy field with no reader; kept for compatibility only. Use `showAdminEntry` |
-| `opacity` | float | `0.9` | UI opacity (0–1) |
-| `background` | string | `""` | Custom background image URL; empty = default |
+| `opacity` | float | `0.9` | Background image opacity (0–1) |
+| `background` | string | `""` | Site-wide background image URL shared by all pages; empty = default gradient |
+| `glassEffect` | int | `1` | How cards adapt to the background: `0` = solid cards; `1` = frosted glass (translucent + blur); `2` = translucent (no blur) |
+| `glassBlur` | int | `12` | Blur radius in px (1–30), only used when `glassEffect=1` |
+| `glassOpacity` | float | `0.82` | Card opacity; admin UI allows 0.7–1, lower values show more background. The frontend renders a 0.7 minimum for text readability. Only used when `glassEffect≠0` |
 | `themesSelect` / `themesChoices` | string / list | `themes/2024` / two built-in themes | Legacy theme picker; **not used by the dist build**, kept for compatibility |
 | `spaTheme` | string | `light` | Default SPA theme: `light` / `dark` / `enterprise`, written by the theme module |
 
@@ -74,7 +77,14 @@ cleanup loop exits immediately, so disk usage only grows and you must prune it y
 |---|---|---|---|
 | `admin_token` | string | `FileCodeBox2023` | Admin password; **forced change on first login** |
 | `adminSessionExpireDays` | int | `30` | Admin token lifetime in days (1–365). Applies to newly issued tokens only; sessions already logged in run out their original lifetime |
-| `mcpRequireToken` | int | `0` | Require an admin token for MCP (`/mcp`). `0` = follow the "anonymous uploads" policy; `1` = agents must present a token even when anonymous uploads are on (`initialize` / `tools/list` stay anonymous) |
+| `mcpRequireToken` | int | `0` | Legacy MCP auth fallback, used only when no dedicated token is configured. `0` = follow the "anonymous uploads" policy; `1` = require an admin token (`initialize` / `tools/list` stay anonymous) |
+| `mcpEnabled` | int | `1` | MCP master switch. `0` = empty `tools/list` and all `tools/call` return 403 |
+| `mcpAccessTokenHash` | str | `""` | pbkdf2 hash of the dedicated MCP token (generated in admin, plaintext shown once; masked as `******` in config/get). Empty = fall back to legacy policy |
+| `mcpAllowShare` | int | `1` | Authorize `share_text` / `share_file` tools |
+| `mcpAllowCollection` | int | `1` | Authorize `create_collection` / `deliver_to_collection` tools |
+| `mcpAllowRoom` | int | `1` | Authorize the `create_room` tool |
+| `mcpIpWhitelist` | str | `""` | IP allowlist for MCP `tools/call`, comma-separated with CIDR support; empty = unrestricted |
+| `mcpRateLimitPerMinute` | int | `0` | Per-IP MCP call limit per minute (in-process sliding window), `0` = unlimited |
 | `errorMinute` | int | `1` | Wrong-pickup-code rate-limit window (minutes) |
 | `errorCount` | int | `10` | Wrong attempts allowed in that window |
 | `auditLogRetentionDays` | int | `90` | Audit log retention in days (0 = never prune) |
@@ -233,9 +243,9 @@ python .workbuddy/mysql_local.py install
 #    DB_PASSWORD=******
 #    DB_NAME=filecodebox
 
-# 3) Install a driver and restart
+# 3) Install a driver and restart (backend source is in server/)
 pip install asyncmy     # or aiomysql (pure Python, no compiler needed)
-python main.py
+cd server && python main.py
 ```
 
 **An empty database bootstraps itself.** When the target has no `filecodes` table, startup

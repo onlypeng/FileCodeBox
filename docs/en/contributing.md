@@ -137,12 +137,21 @@ python -c "import apps.base.views, core.storage, main"
 pytest -q
 ```
 
-### Frontend
+### Frontend (pnpm workspace)
+
+Run from the repository root; the package manager is pnpm (managed by corepack):
 
 ```bash
-npm run type-check   # vue-tsc
-npm run build        # typecheck passing does NOT mean it builds
+corepack enable                 # first time: activate the pinned pnpm version
+pnpm install --frozen-lockfile
+pnpm typecheck                  # vue-tsc
+pnpm build                      # typecheck passing does NOT mean it builds
+pnpm build:release              # assemble the standalone dist/ (backend + web/, gitignored)
 ```
+
+Dev mode runs the backend (`cd server && python main.py`) and the frontend dev server
+(`pnpm dev` at the repo root) separately; only `pnpm build:release` assembles both into a
+self-contained artifact.
 
 > `vue-tsc` and `@vue/compiler-sfc` enforce different rule sets. An `export` inside
 > `<script setup>` produces no typecheck error at all, and fails only at build time.

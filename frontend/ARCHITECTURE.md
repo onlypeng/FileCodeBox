@@ -81,10 +81,12 @@
 - 前端类型是实际执行的契约：后端枚举语义与前端展示类型不同时，在 service/composable 里做映射层，
   **不要为了对齐前端去改后端表结构**（后端枚举承载判定语义，合并会丢失方向）。
 
-## 与后端仓库的契约
+## 与后端包的契约
 
-- 两个仓库独立，无统一父仓库；后端 serve `FileCodeBox/frontend_dist`。
-- 本仓库 `dist` 不是交付物，构建后必须 `sync_dist.py` 同步回后端并入库。
+- 前端是仓库根 pnpm workspace 的成员包 `@filecodebox/frontend`，与 Python 后端 `server/` 同仓。
+- 本包 `dist` 是构建中间产物；根 `pnpm build:release` 调用 `scripts/build-release.mjs`
+  把 `server/` 与本包 `dist`（作为 `web/`）组装成独立产物 `dist/`。后端通过
+  `BASE_DIR / "web"` 读取页面：源码布局下无 `web/`（走主题模板回退），产物布局下由脚本注入。
 - 纯文本分享**没有** `/share/text/` 接口：走 `POST /share/file/`，只提交 `remark`。
 - 取件遇到 `403 需要提取口令` 时由弹窗补输后重试；口令分享的多文件单项/打包下载
   必须带上取件阶段下发的 `access_key`，否则会被后端拒绝。
@@ -96,24 +98,23 @@
 每次结构性改动后至少运行：
 
 ```sh
-npm run build
+pnpm build
 ```
 
-`npm run build` 依次执行 `clean-dist` → `check:architecture` → `type-check` → `vite build`。
-仓库同时提供 `pnpm-lock.yaml`，用 `pnpm build` 亦可。
+在仓库根执行。`pnpm build` 依次执行 `clean` → `check:architecture` → `check:i18n` → `typecheck` → `build:only`。
 
 快速验证架构边界时可单独运行：
 
 ```sh
-npm run check:architecture
+pnpm --filter @filecodebox/frontend check:architecture
 ```
 
 必要时补充：
 
 ```sh
-npm run lint
+pnpm lint
 ```
 
-> **构建类改动要连续跑两次 `npm run build`**。首轮产物目录不存在时清理逻辑不会触发，
+> **构建类改动要连续跑两次 `pnpm build`**。首轮产物目录不存在时清理逻辑不会触发，
 > 第二轮才会暴露"清理失败导致旧产物原地未更新"的问题。确认构建真的生效要**比对产物内容**
 > （grep 新增标记），不要只看退出码。

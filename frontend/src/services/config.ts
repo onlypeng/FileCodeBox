@@ -26,4 +26,14 @@ export class ConfigService {
   static async updateConfig(config: Partial<ConfigState>): Promise<ApiResponse> {
     return api.patch('/admin/config/update', config)
   }
+
+  /** 生成 MCP 独立接入口令：明文只在本次响应返回，服务端仅存哈希。 */
+  static async generateMcpToken(): Promise<ApiResponse<{ token: string }>> {
+    return api.post('/admin/mcp/token')
+  }
+
+  /** 撤销 MCP 独立接入口令：所有已分发的 Bearer Token 立即失效。 */
+  static async revokeMcpToken(): Promise<ApiResponse> {
+    return api.delete('/admin/mcp/token')
+  }
 }

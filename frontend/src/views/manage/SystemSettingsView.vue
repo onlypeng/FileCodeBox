@@ -12,7 +12,7 @@
  * 不直接改 configStore、不本地缓存配置；任何字段都以 submitConfig 落库为准，
  * 刷新后重新拉取，避免表单里留着一份没提交成功的"假配置"。
  */
-import { computed, inject, onMounted, ref, unref, watch, type Ref } from 'vue'
+import { computed, inject, onMounted, ref, unref, watch, type Component, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   GlobeIcon,
@@ -26,16 +26,22 @@ import {
   InboxIcon,
   Settings2Icon,
   PlusIcon,
-  Trash2Icon
+  Trash2Icon,
+  BotIcon,
+  CopyIcon,
+  RefreshCwIcon
 } from 'lucide-vue-next'
-import CollapsiblePanel from '@/components/common/CollapsiblePanel.vue'
 import SettingNumberInput from '@/components/common/SettingNumberInput.vue'
 import SettingSwitch from '@/components/common/SettingSwitch.vue'
 import FormInput from '@/components/common/FormInput.vue'
 import ThemeDropdown from '@/components/common/ThemeDropdown.vue'
 import ExpirationSelector from '@/components/common/ExpirationSelector.vue'
 import { useSystemConfig } from '@/composables'
+import { ConfigService } from '@/services'
+import { useAlertStore } from '@/stores/alertStore'
+import { useClipboard } from '@/composables/useClipboard'
 import type { ThemeDefinition, ThemeId } from '@/theme'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const isDarkMode = inject('isDarkMode')
 const { t } = useI18n()
@@ -59,58 +65,81 @@ const {
 /** 当前生效主题（本地优先，其次站点默认） */
 const themeId = computed(() => unref(injectedThemeId) ?? 'light')
 
-// ============ 分类抽屉的展开状态 ============
+// ============ 配置分类 Tab ============
 //
-// 默认只展开第一个分组：这一页有 5 个分类、上百个控件，全展开等于没折叠。
-// 状态写进 localStorage，下次进来还是自己上次的视图；解析失败就回退默认，
-// 不让一个坏字符串把整页设置变成空白。
-const SETTINGS_OPEN_KEY = 'admin_settings_open_groups'
-const defaultOpenGroups = (): Record<string, boolean> => ({
-  siteInfo: true,
-  themeAdmin: false,
-  storage: false,
-  uploadShare: false,
-  accessProtect: false,
-})
-const openGroups = ref<Record<string, boolean>>(defaultOpenGroups())
+// 六个分类改为互斥 tab（与统一管理页同款）：一页上百个控件，同时铺开等于没有导航。
+// 表单状态由 config 持有而非 DOM，切 tab 不丢已填但未提交的值；保存按钮放在
+// tab 面板外，任何一组里改完都能直接提交。
+type SettingGroupKey = 'siteInfo' | 'themeAdmin' | 'storage' | 'uploadShare' | 'accessProtect' | 'mcp'
+const activeGroup = ref<SettingGroupKey>('siteInfo')
+const settingTabs: Array<{ key: SettingGroupKey; icon: Component; labelKey: string }> = [
+  { key: 'siteInfo', icon: GlobeIcon, labelKey: 'manage.settings.group.siteInfo' },
+  { key: 'themeAdmin', icon: PaletteIcon, labelKey: 'manage.settings.group.themeAdmin' },
+  { key: 'storage', icon: DatabaseIcon, labelKey: 'manage.settings.group.storage' },
+  { key: 'uploadShare', icon: UploadCloudIcon, labelKey: 'manage.settings.group.uploadShare' },
+  { key: 'accessProtect', icon: ShieldIcon, labelKey: 'manage.settings.group.accessProtect' },
+  { key: 'mcp', icon: BotIcon, labelKey: 'manage.settings.group.mcp' },
+]
 
-const loadOpenGroups = () => {
+// ============ MCP 独立口令：明文只回一次 ============
+const alertStore = useAlertStore()
+const { copy } = useClipboard()
+const mcpTokenBusy = ref(false)
+/** 刚生成、尚未被用户保存的明文；刷新页面即消失（服务端只存哈希） */
+const mcpPlainToken = ref('')
+const mcpTokenConfigured = computed(() => {
+  const v = config.value.mcpAccessTokenHash
+  return Boolean(v && v !== '******')
+})
+
+const generateMcpToken = async () => {
+  mcpTokenBusy.value = true
   try {
-    const raw = localStorage.getItem(SETTINGS_OPEN_KEY)
-    if (!raw) return
-    const parsed = JSON.parse(raw)
-    if (parsed && typeof parsed === 'object') {
-      // 只认识已知分组键：旧版本留下的多余键不该在这里复活
-      const next = defaultOpenGroups()
-      Object.keys(next).forEach((key) => {
-        if (typeof parsed[key] === 'boolean') next[key] = parsed[key]
-      })
-      openGroups.value = next
-    }
-  } catch {
-    // 坏数据 / 隐私模式：保持默认展开状态即可
+    const resp = await ConfigService.generateMcpToken()
+    mcpPlainToken.value = resp.detail?.token || ''
+    // 生成后本地标记为"已配置"，保存表单时哈希占位符会被服务端忽略
+    config.value.mcpAccessTokenHash = '******'
+    alertStore.showAlert(t('manage.settings.mcpTokenGenerated'), 'success')
+  } catch (error: any) {
+    alertStore.showAlert(error?.response?.data?.detail || t('common.unknownError'), 'error')
+  } finally {
+    mcpTokenBusy.value = false
   }
 }
 
-watch(
-  openGroups,
-  (value) => {
-    try {
-      localStorage.setItem(SETTINGS_OPEN_KEY, JSON.stringify(value))
-    } catch {
-      // 隐私模式下写不进去，属于可接受降级
-    }
-  },
-  { deep: true }
-)
-
-const allGroupsOpen = computed(() => Object.values(openGroups.value).every(Boolean))
-const toggleAllGroups = () => {
-  const next = !allGroupsOpen.value
-  openGroups.value = Object.fromEntries(
-    Object.keys(openGroups.value).map((key) => [key, next])
-  )
+const revokeMcpToken = async () => {
+  mcpTokenBusy.value = true
+  try {
+    await ConfigService.revokeMcpToken()
+    mcpPlainToken.value = ''
+    config.value.mcpAccessTokenHash = ''
+    alertStore.showAlert(t('manage.settings.mcpTokenRevoked'), 'success')
+  } catch (error: any) {
+    alertStore.showAlert(error?.response?.data?.detail || t('common.unknownError'), 'error')
+  } finally {
+    mcpTokenBusy.value = false
+  }
 }
+
+const copyMcpToken = async () => {
+  if (mcpPlainToken.value) await copy(mcpPlainToken.value)
+}
+
+/** MCP 端点：部署在子路径时以当前 origin 为准 */
+const mcpEndpoint = computed(() => `${window.location.origin}/mcp`)
+
+/** 客户端配置示例：把端点与当前令牌拼成可直接粘贴的 JSON */
+const mcpClientSnippet = computed(() => {
+  const token = mcpPlainToken.value || t('manage.settings.mcpTokenPlaceholder')
+  return JSON.stringify({
+    mcpServers: {
+      filecodebox: {
+        url: mcpEndpoint.value,
+        headers: { Authorization: `Bearer ${token}` }
+      }
+    }
+  }, null, 2)
+})
 
 /** 过期保存时间：选项（天/小时/分钟/永久），永久=过期后不自动清理 */
 const expiredRetentionOptions = computed(() => [
@@ -188,7 +217,6 @@ const removeTurnRow = (idx: number) => {
 watch(() => config.value.directTurnServers, () => initTurnRows())
 
 onMounted(() => {
-  loadOpenGroups()
   initTurnRows()
   void refreshConfig()
 })
@@ -202,23 +230,7 @@ const onThemeChange = async (event: Event) => {
 </script>
 
 <template>
-  <div class="p-6 h-screen overflow-y-auto custom-scrollbar">
-    <div class="flex items-center justify-between gap-3 mb-6">
-      <h2 class="text-2xl font-bold" :class="[isDarkMode ? 'text-white' : 'text-gray-800']">
-        {{ t('admin.settings.title') }}
-      </h2>
-      <!-- 分类多时用于一次性通读（全部展开）或快速定位（全部收起） -->
-      <button
-        type="button"
-        data-test="toggle-all-groups"
-        @click="toggleAllGroups"
-        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors"
-        :class="[isDarkMode ? 'bg-gray-800 text-gray-200 hover:bg-gray-700' : 'bg-white text-gray-700 shadow-sm border border-gray-200 hover:bg-gray-50']"
-      >
-        {{ allGroupsOpen ? t('manage.settings.collapseAll') : t('manage.settings.expandAll') }}
-      </button>
-    </div>
-
+  <div class="p-6 h-full overflow-y-auto custom-scrollbar">
     <!-- 加载中遮罩 -->
     <div v-if="isLoading" class="fixed inset-0 bg-black/20 flex items-center justify-center z-50"
       role="status" aria-label="loading">
@@ -228,16 +240,46 @@ const onThemeChange = async (event: Event) => {
       </div>
     </div>
 
-    <div class="space-y-6">
-      <!-- ========== 分组1：站点信息（全局生效） ========== -->
-      <CollapsiblePanel
-        v-model:open="openGroups.siteInfo"
-        :title="t('manage.settings.group.siteInfo')"
-        :desc="t('manage.settings.group.siteInfoDesc')"
-        :icon="GlobeIcon"
-        tone="indigo"
-        :badge="t('manage.settings.scope.global')"
+    <!-- Tab 切换：与统一管理页同款样式，六个配置分类互斥切换 -->
+    <div class="mb-6 flex border-b flex-wrap" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+      <button
+        v-for="group in settingTabs"
+        :key="group.key"
+        type="button"
+        @click="activeGroup = group.key"
+        class="px-4 py-3 text-sm font-medium transition-colors duration-200 border-b-2 -mb-px whitespace-nowrap"
+        :class="[
+          activeGroup === group.key ? 'border-indigo-500' : 'border-transparent hover:text-gray-600',
+          isDarkMode
+            ? activeGroup === group.key
+              ? 'text-indigo-400'
+              : 'text-gray-400 hover:text-gray-200'
+            : activeGroup === group.key
+              ? 'text-indigo-600'
+              : 'text-gray-500 hover:text-gray-700'
+        ]"
       >
+        <component :is="group.icon" class="w-4 h-4 inline mr-2" />
+        {{ t(group.labelKey) }}
+      </button>
+    </div>
+
+    <div>
+      <!-- ========== 分组1：站点信息（全局生效） ========== -->
+      <div v-if="activeGroup === 'siteInfo'">
+        <div class="rounded-xl border p-5" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
+          <div class="mb-4 flex items-center gap-3">
+            <div class="p-2 rounded-lg" :class="[isDarkMode ? 'bg-indigo-900/40 text-indigo-400' : 'bg-indigo-100 text-indigo-600']">
+              <GlobeIcon class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
+                {{ t('manage.settings.group.siteInfo') }}
+                <span class="ml-2 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">{{ t('manage.settings.scope.global') }}</span>
+              </h3>
+              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.settings.group.siteInfoDesc') }}</p>
+            </div>
+          </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="space-y-2">
@@ -249,7 +291,7 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
           </div>
 
@@ -262,7 +304,7 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
           </div>
 
@@ -275,7 +317,7 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
           </div>
 
@@ -289,11 +331,9 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
-            <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-              {{ t('admin.settings.backgroundHint') }}
-            </p>
+            <HelpTooltip :text="t('admin.settings.backgroundHint')" :summary="t('hintBrief.background')" class="mt-1" />
           </div>
 
           <div class="space-y-2">
@@ -305,12 +345,56 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
-            <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-              {{ t('admin.settings.backgroundOpacityHint') }}
-            </p>
+            <HelpTooltip :text="t('admin.settings.backgroundOpacityHint')" :summary="t('hintBrief.backgroundOpacity')" class="mt-1" />
           </div>
+
+          <!-- 卡片如何适应背景图：全站生效，档位 0 保持实色，1 磨砂，2 半透明 -->
+          <div class="space-y-2">
+            <label class="block text-sm font-medium" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-700']">
+              {{ t('admin.settings.glassEffect') }}
+            </label>
+            <select
+              v-model.number="config.glassEffect"
+              class="w-full rounded-md shadow-sm px-4 py-2.5 transition-all duration-200 ease-in-out border appearance-none bg-no-repeat bg-right focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none cursor-pointer"
+              :class="[
+                isDarkMode
+                  ? 'bg-gray-700 border-gray-600 text-white hover:border-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400'
+              ]" style="
+                background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2020%2020%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%208l3%203%203-3%22%20stroke%3D%22%236B7280%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E');
+              ">
+              <option :value="0">{{ t('admin.settings.glassEffectNone') }}</option>
+              <option :value="1">{{ t('admin.settings.glassEffectFrosted') }}</option>
+              <option :value="2">{{ t('admin.settings.glassEffectTransparent') }}</option>
+            </select>
+            <HelpTooltip :text="t('admin.settings.glassEffectHint')" :summary="t('hintBrief.glassEffect')" class="mt-1" />
+          </div>
+
+          <div v-if="config.glassEffect !== 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <SettingNumberInput
+              v-model="config.glassBlur"
+              :label="t('admin.settings.glassBlur')"
+              :min="1"
+              :max="30"
+              :suffix="t('admin.settings.glassBlurUnit')"
+            />
+            <SettingNumberInput
+              v-model="config.glassOpacity"
+              :label="t('admin.settings.glassOpacity')"
+              suffix=""
+              :min="0.7"
+              :max="1"
+              :step="0.01"
+            />
+          </div>
+          <HelpTooltip
+            v-if="config.glassEffect !== 0"
+            :text="t('admin.settings.glassAdvancedHint')"
+            :summary="t('hintBrief.glassAdvanced')"
+            class="mb-2"
+          />
 
           <div class="space-y-2">
             <label class="block text-sm font-medium" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-700']">
@@ -322,11 +406,9 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
-            <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-              {{ t('admin.settings.shareDomainHint') }}
-            </p>
+            <HelpTooltip :text="t('admin.settings.shareDomainHint')" :summary="t('hintBrief.shareDomain')" class="mt-1" />
           </div>
 
           <div class="space-y-2">
@@ -339,11 +421,9 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
-            <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-              {{ t('admin.settings.wsBaseUrlHint') }}
-            </p>
+            <HelpTooltip :text="t('admin.settings.wsBaseUrlHint')" :summary="t('hintBrief.wsBaseUrl')" class="mt-1" />
           </div>
 
           <div class="space-y-2">
@@ -355,7 +435,7 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                  : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
               ]" />
           </div>
         </div>
@@ -369,7 +449,7 @@ const onThemeChange = async (event: Event) => {
             :class="[
               isDarkMode
                 ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
             ]"></textarea>
         </div>
 
@@ -382,11 +462,9 @@ const onThemeChange = async (event: Event) => {
             :class="[
               isDarkMode
                 ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
             ]"></textarea>
-          <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-            {{ t('manage.settings.pageExplainHint') }}
-          </p>
+          <HelpTooltip :text="t('manage.settings.pageExplainHint')" :summary="t('hintBrief.pageExplain')" class="mt-1" />
         </div>
 
         <SettingSwitch
@@ -405,21 +483,26 @@ const onThemeChange = async (event: Event) => {
             :disabled-text="t('common.disabled')"
             @toggle="toggleConfigFlag('showAdminEntry')"
           />
-          <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-            {{ t('manage.settings.showAdminEntryHint') }}
-          </p>
+          <HelpTooltip :text="t('manage.settings.showAdminEntryHint')" :summary="t('hintBrief.showAdminEntry')" class="mt-1" />
         </div>
-      </CollapsiblePanel>
+      </div>
+      </div>
 
       <!-- ========== 分组2：界面与后台（全局 + 后台管理） ========== -->
-      <CollapsiblePanel
-        v-model:open="openGroups.themeAdmin"
-        :title="t('manage.settings.group.themeAdmin')"
-        :desc="t('manage.settings.group.themeAdminDesc')"
-        :icon="PaletteIcon"
-        tone="purple"
-        :badge="t('manage.settings.scope.global') + ' + ' + t('manage.settings.scope.admin')"
-      >
+      <div v-else-if="activeGroup === 'themeAdmin'">
+        <div class="rounded-xl border p-5" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
+          <div class="mb-4 flex items-center gap-3">
+            <div class="p-2 rounded-lg" :class="[isDarkMode ? 'bg-purple-900/40 text-purple-400' : 'bg-purple-100 text-purple-600']">
+              <PaletteIcon class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
+                {{ t('manage.settings.group.themeAdmin') }}
+                <span class="ml-2 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">{{ t('manage.settings.scope.global') }} + {{ t('manage.settings.scope.admin') }}</span>
+              </h3>
+              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.settings.group.themeAdminDesc') }}</p>
+            </div>
+          </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="space-y-2">
@@ -433,7 +516,7 @@ const onThemeChange = async (event: Event) => {
               :class="[
                 isDarkMode
                   ? 'bg-gray-700 border-gray-600 text-white hover:border-gray-500'
-                  : 'border-gray-300 hover:border-gray-400'
+                  : 'bg-white border-gray-300 hover:border-gray-400'
               ]" style="
                 background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2020%2020%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%208l3%203%203-3%22%20stroke%3D%22%236B7280%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E');
               ">
@@ -441,9 +524,7 @@ const onThemeChange = async (event: Event) => {
                 {{ theme.name }}
               </option>
             </select>
-            <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-              {{ t('manage.settings.themeSelectionHint') }}
-            </p>
+            <HelpTooltip :text="t('manage.settings.themeSelectionHint')" :summary="t('hintBrief.themeSelection')" class="mt-1" />
           </div>
 
           <div class="space-y-2">
@@ -456,7 +537,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
               <div class="absolute inset-y-0 right-0 flex items-center pr-3 text-sm text-gray-400"
                 :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
@@ -475,20 +556,27 @@ const onThemeChange = async (event: Event) => {
             :class="[
               isDarkMode
                 ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
             ]"></textarea>
         </div>
-      </CollapsiblePanel>
+      </div>
+      </div>
 
       <!-- ========== 分组3：存储服务（全局） ========== -->
-      <CollapsiblePanel
-        v-model:open="openGroups.storage"
-        :title="t('manage.settings.group.storage')"
-        :desc="t('manage.settings.group.storageDesc')"
-        :icon="DatabaseIcon"
-        tone="sky"
-        :badge="t('manage.settings.scope.global')"
-      >
+      <div v-else-if="activeGroup === 'storage'">
+        <div class="rounded-xl border p-5" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
+          <div class="mb-4 flex items-center gap-3">
+            <div class="p-2 rounded-lg" :class="[isDarkMode ? 'bg-sky-900/40 text-sky-400' : 'bg-sky-100 text-sky-600']">
+              <DatabaseIcon class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
+                {{ t('manage.settings.group.storage') }}
+                <span class="ml-2 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">{{ t('manage.settings.scope.global') }}</span>
+              </h3>
+              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.settings.group.storageDesc') }}</p>
+            </div>
+          </div>
 
         <div class="space-y-2">
           <label class="block text-sm font-medium" :class="[isDarkMode ? 'text-gray-300' : 'text-gray-700']">
@@ -499,7 +587,7 @@ const onThemeChange = async (event: Event) => {
             :class="[
               isDarkMode
                 ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
             ]" />
         </div>
 
@@ -512,7 +600,7 @@ const onThemeChange = async (event: Event) => {
             :class="[
               isDarkMode
                 ? 'bg-gray-700 border-gray-600 text-white hover:border-gray-500'
-                : 'border-gray-300 hover:border-gray-400'
+                : 'bg-white border-gray-300 hover:border-gray-400'
             ]" style="
               background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2020%2020%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%208l3%203%203-3%22%20stroke%3D%22%236B7280%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E');
             ">
@@ -535,7 +623,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
             <div class="space-y-2">
@@ -547,7 +635,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
             <div class="space-y-2">
@@ -559,7 +647,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
           </div>
@@ -577,7 +665,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
             <div class="space-y-2">
@@ -589,7 +677,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
             <div class="space-y-2">
@@ -601,7 +689,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
             <div class="space-y-2">
@@ -613,7 +701,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
             <div class="space-y-2">
@@ -625,7 +713,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
           </div>
@@ -650,7 +738,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
 
@@ -663,7 +751,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
 
@@ -676,7 +764,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
 
@@ -689,7 +777,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
 
@@ -702,7 +790,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
 
@@ -715,7 +803,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400'
+                    : 'bg-white border-gray-300 hover:border-gray-400'
                 ]" style="
                   background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2020%2020%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%208l3%203%203-3%22%20stroke%3D%22%236B7280%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E');
                 ">
@@ -733,7 +821,7 @@ const onThemeChange = async (event: Event) => {
                 :class="[
                   isDarkMode
                     ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                    : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                    : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                 ]" />
             </div>
           </div>
@@ -748,17 +836,24 @@ const onThemeChange = async (event: Event) => {
             />
           </div>
         </div>
-      </CollapsiblePanel>
+      </div>
+      </div>
 
       <!-- ========== 分组4：上传与分享限制（发送端生效） ========== -->
-      <CollapsiblePanel
-        v-model:open="openGroups.uploadShare"
-        :title="t('manage.settings.group.uploadShare')"
-        :desc="t('manage.settings.group.uploadShareDesc')"
-        :icon="UploadCloudIcon"
-        tone="amber"
-        :badge="t('manage.settings.scope.send')"
-      >
+      <div v-else-if="activeGroup === 'uploadShare'">
+        <div class="rounded-xl border p-5" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
+          <div class="mb-4 flex items-center gap-3">
+            <div class="p-2 rounded-lg" :class="[isDarkMode ? 'bg-amber-900/40 text-amber-400' : 'bg-amber-100 text-amber-600']">
+              <UploadCloudIcon class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
+                {{ t('manage.settings.group.uploadShare') }}
+                <span class="ml-2 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">{{ t('manage.settings.scope.send') }}</span>
+              </h3>
+              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.settings.group.uploadShareDesc') }}</p>
+            </div>
+          </div>
 
         <div class="space-y-5">
           <!-- 子分组：上传限制（文件分享与收件箱投递共用） -->
@@ -778,14 +873,14 @@ const onThemeChange = async (event: Event) => {
                     :class="[
                       isDarkMode
                         ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-                        : 'border-gray-300 hover:border-gray-400 placeholder-gray-500'
+                        : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500'
                     ]" />
                   <select v-model="sizeUnit"
                     class="rounded-md shadow-sm px-4 py-2.5 transition-all duration-200 ease-in-out border focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                     :class="[
                       isDarkMode
                         ? 'bg-gray-700 border-gray-600 text-white hover:border-gray-500'
-                        : 'border-gray-300 hover:border-gray-400'
+                        : 'bg-white border-gray-300 hover:border-gray-400'
                     ]">
                     <option value="KB">{{ t('manage.settings.fileSizeUnits.kb') }}</option>
                     <option value="MB">{{ t('manage.settings.fileSizeUnits.mb') }}</option>
@@ -829,9 +924,7 @@ const onThemeChange = async (event: Event) => {
                   :disabled-text="t('common.disabled')"
                   @toggle="toggleConfigFlag('enableChunk')"
                 />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.chunkUploadHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.chunkUploadHint')" :summary="t('hintBrief.chunkUpload')" class="mt-1" />
               </div>
 
               <div class="space-y-2">
@@ -843,9 +936,7 @@ const onThemeChange = async (event: Event) => {
                   :suffix="t('manage.settings.fileSizeUnits.mb')"
                   @update:model-value="(v) => (config.uploadChunkSize = Number(v))"
                 />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.uploadChunkSizeHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.uploadChunkSizeHint')" :summary="t('hintBrief.uploadChunkSize')" class="mt-1" />
               </div>
 
               <div class="space-y-2">
@@ -857,9 +948,7 @@ const onThemeChange = async (event: Event) => {
                   :suffix="t('common.hour')"
                   @update:model-value="(v) => (config.chunkExpireHours = Number(v))"
                 />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.chunkExpireHoursHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.chunkExpireHoursHint')" :summary="t('hintBrief.chunkExpireHours')" class="mt-1" />
               </div>
             </div>
           </div>
@@ -892,9 +981,7 @@ const onThemeChange = async (event: Event) => {
                 :disabled-text="t('common.disabled')"
                 @toggle="toggleConfigFlag('fileMagicCheck')"
               />
-              <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                {{ t('manage.settings.fileMagicCheckHint') }}
-              </p>
+              <HelpTooltip :text="t('manage.settings.fileMagicCheckHint')" :summary="t('hintBrief.fileMagicCheck')" class="mt-1" />
             </div>
           </div>
 
@@ -925,26 +1012,13 @@ const onThemeChange = async (event: Event) => {
             </div>
           </div>
 
-          <!-- 子分组：接入与安全（MCP 鉴权 / 后台会话） -->
+          <!-- 子分组：接入与安全（后台会话 / 部署自检）；MCP 鉴权已独立到「MCP 接入」tab -->
           <div>
             <h4 class="text-sm font-semibold mb-3 flex items-center gap-2" :class="[isDarkMode ? 'text-rose-300' : 'text-rose-700']">
               <ShieldCheckIcon class="w-4 h-4" />
               {{ t('manage.settings.group.accessSecurity') }}
             </h4>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div class="space-y-2">
-                <SettingSwitch
-                  :label="t('manage.settings.mcpRequireToken')"
-                  :model-value="config.mcpRequireToken"
-                  :enabled-text="t('common.enabled')"
-                  :disabled-text="t('common.disabled')"
-                  @toggle="toggleConfigFlag('mcpRequireToken')"
-                />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.mcpRequireTokenHint') }}
-                </p>
-              </div>
-
               <div class="space-y-2">
                 <SettingNumberInput
                   v-model="config.adminSessionExpireDays"
@@ -953,9 +1027,7 @@ const onThemeChange = async (event: Event) => {
                   :max="365"
                   :suffix="t('common.day')"
                 />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.adminSessionExpireDaysHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.adminSessionExpireDaysHint')" :summary="t('hintBrief.adminSessionExpireDays')" class="mt-1" />
               </div>
 
               <!-- 部署自检：服务端渲染的只读页面，新窗口打开（SPA 内路由到不了） -->
@@ -968,9 +1040,7 @@ const onThemeChange = async (event: Event) => {
                 >
                   {{ t('manage.settings.deploymentCheck') }} ↗
                 </a>
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.deploymentCheckHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.deploymentCheckHint')" :summary="t('hintBrief.deploymentCheck')" class="mt-1" />
               </div>
             </div>
           </div>
@@ -1010,9 +1080,7 @@ const onThemeChange = async (event: Event) => {
                   :max="256"
                   :suffix="t('manage.settings.kb')"
                 />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.directRelayChunkSizeHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.directRelayChunkSizeHint')" :summary="t('hintBrief.directRelayChunkSize')" class="mt-1" />
               </div>
 
               <!-- 房间文件中转单文件大小上限（MB，0=不限制） -->
@@ -1023,9 +1091,7 @@ const onThemeChange = async (event: Event) => {
                   :min="0"
                   :suffix="t('manage.settings.fileSizeUnits.mb')"
                 />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.directMaxRelaySizeHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.directMaxRelaySizeHint')" :summary="t('hintBrief.directMaxRelaySize')" class="mt-1" />
               </div>
 
               <!-- 人员上限（含说明，同格） -->
@@ -1036,9 +1102,7 @@ const onThemeChange = async (event: Event) => {
                   :min="0"
                   :suffix="t('common.people')"
                 />
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.defaultMaxMembersHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.defaultMaxMembersHint')" :summary="t('hintBrief.defaultMaxMembers')" class="mt-1" />
               </div>
 
               <!-- 默认视频流质量档位（紧凑：与限速并排，选项仅档位名 + 限速匹配徽标） -->
@@ -1069,9 +1133,7 @@ const onThemeChange = async (event: Event) => {
               </div>
             </div>
 
-            <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-              {{ t('manage.settings.directRelayHint') }}
-            </p>
+            <HelpTooltip :text="t('manage.settings.directRelayHint')" :summary="t('hintBrief.directRelay')" class="mt-1" />
 
             <div class="space-y-1">
               <label class="text-sm font-medium block" :class="[isDarkMode ? 'text-gray-200' : 'text-gray-700']">
@@ -1140,9 +1202,7 @@ const onThemeChange = async (event: Event) => {
                 </button>
               </div>
               <div class="flex items-start gap-2">
-                <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                  {{ t('manage.settings.directTurnServersHint') }}
-                </p>
+                <HelpTooltip :text="t('manage.settings.directTurnServersHint')" :summary="t('hintBrief.directTurnServers')" class="mt-1" />
                 <code
                   class="shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded border"
                   :class="[
@@ -1203,23 +1263,28 @@ const onThemeChange = async (event: Event) => {
                 :options="expiredRetentionOptions"
                 :label="null"
               />
-              <p class="text-xs" :class="[isDarkMode ? 'text-gray-500' : 'text-gray-400']">
-                {{ t('manage.settings.expiredRetentionHint') }}
-              </p>
+              <HelpTooltip :text="t('manage.settings.expiredRetentionHint')" :summary="t('hintBrief.expiredRetention')" class="mt-1" />
             </div>
           </div>
         </div>
-      </CollapsiblePanel>
+      </div>
+      </div>
 
       <!-- ========== 分组5：访问保护（取件/访问生效） ========== -->
-      <CollapsiblePanel
-        v-model:open="openGroups.accessProtect"
-        :title="t('manage.settings.group.accessProtect')"
-        :desc="t('manage.settings.group.accessProtectDesc')"
-        :icon="ShieldIcon"
-        tone="red"
-        :badge="t('manage.settings.scope.access')"
-      >
+      <div v-else-if="activeGroup === 'accessProtect'">
+        <div class="rounded-xl border p-5" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
+          <div class="mb-4 flex items-center gap-3">
+            <div class="p-2 rounded-lg" :class="[isDarkMode ? 'bg-red-900/40 text-red-400' : 'bg-red-100 text-red-500']">
+              <ShieldIcon class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
+                {{ t('manage.settings.group.accessProtect') }}
+                <span class="ml-2 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-emerald-900/40 text-emerald-400' : 'bg-emerald-100 text-emerald-700']">{{ t('manage.settings.scope.access') }}</span>
+              </h3>
+              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.settings.group.accessProtectDesc') }}</p>
+            </div>
+          </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <SettingNumberInput
@@ -1234,11 +1299,149 @@ const onThemeChange = async (event: Event) => {
             :suffix="t('common.times')"
           />
         </div>
-      </CollapsiblePanel>
+        </div>
+      </div>
 
+      <!-- ========== 分组6：MCP 接入（Agent/CLI 结构化入口） ========== -->
+      <div v-else-if="activeGroup === 'mcp'">
+        <div class="rounded-xl border p-5 space-y-6" :class="[isDarkMode ? 'border-gray-700 bg-gray-800/50' : 'border-gray-200 bg-gray-50/50']">
+          <div class="flex items-center gap-3">
+            <div class="p-2 rounded-lg" :class="[isDarkMode ? 'bg-violet-900/40 text-violet-400' : 'bg-violet-100 text-violet-600']">
+              <BotIcon class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-medium" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">
+                {{ t('manage.settings.group.mcp') }}
+                <span class="ml-2 text-[10px] px-2 py-1 rounded-full font-medium" :class="[isDarkMode ? 'bg-violet-900/40 text-violet-400' : 'bg-violet-100 text-violet-700']">{{ t('manage.settings.scope.agent') }}</span>
+              </h3>
+              <p class="text-xs mt-0.5" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">{{ t('manage.settings.group.mcpDesc') }}</p>
+            </div>
+          </div>
 
-      <!-- 保存按钮 -->
-      <div class="flex justify-end mt-2">
+          <!-- 端点信息 -->
+          <div class="rounded-lg p-3 text-xs" :class="[isDarkMode ? 'bg-gray-900/60 text-gray-300' : 'bg-white text-gray-600']">
+            <div class="font-mono flex flex-wrap items-center gap-2">
+              <span class="font-semibold">POST {{ mcpEndpoint }}</span>
+              <HelpTooltip :text="t('manage.settings.mcpEndpointHint')" :summary="t('hintBrief.mcpEndpoint')" />
+            </div>
+          </div>
+
+          <!-- 总开关 + 旧策略开关 -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="space-y-2">
+              <SettingSwitch
+                :label="t('manage.settings.mcpEnabled')"
+                :model-value="config.mcpEnabled"
+                :enabled-text="t('common.enabled')"
+                :disabled-text="t('common.disabled')"
+                @toggle="toggleConfigFlag('mcpEnabled')"
+              />
+              <HelpTooltip :text="t('manage.settings.mcpEnabledHint')" :summary="t('hintBrief.mcpEnabled')" class="mt-1" />
+            </div>
+            <div class="space-y-2">
+              <SettingSwitch
+                :label="t('manage.settings.mcpRequireToken')"
+                :model-value="config.mcpRequireToken"
+                :enabled-text="t('common.enabled')"
+                :disabled-text="t('common.disabled')"
+                @toggle="toggleConfigFlag('mcpRequireToken')"
+              />
+              <HelpTooltip :text="t('manage.settings.mcpRequireTokenHint')" :summary="t('hintBrief.mcpRequireToken')" class="mt-1" />
+            </div>
+          </div>
+
+          <!-- 独立接入口令 -->
+          <div class="rounded-lg border p-4" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
+            <div class="flex items-center gap-2 mb-1">
+              <ShieldCheckIcon class="w-4 h-4" :class="isDarkMode ? 'text-emerald-400' : 'text-emerald-600'" />
+              <h4 class="text-sm font-semibold" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">{{ t('manage.settings.mcpTokenTitle') }}</h4>
+              <HelpTooltip :text="t('manage.settings.mcpTokenHint')" :summary="t('hintBrief.mcpToken')" />
+            </div>
+            <p class="text-xs mb-3" :class="[isDarkMode ? 'text-gray-400' : 'text-gray-500']">
+              {{ mcpTokenConfigured ? t('manage.settings.mcpTokenConfigured') : t('manage.settings.mcpTokenNotConfigured') }}
+            </p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" @click="generateMcpToken" :disabled="mcpTokenBusy"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
+                <RefreshCwIcon class="w-4 h-4" /> {{ t('manage.settings.mcpTokenGenerate') }}
+              </button>
+              <button v-if="mcpTokenConfigured" type="button" @click="revokeMcpToken" :disabled="mcpTokenBusy"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">
+                <Trash2Icon class="w-4 h-4" /> {{ t('manage.settings.mcpTokenRevoke') }}
+              </button>
+            </div>
+            <div v-if="mcpPlainToken" class="mt-3 rounded-lg p-3" :class="[isDarkMode ? 'bg-amber-900/30 border border-amber-700' : 'bg-amber-50 border border-amber-300']">
+              <p class="text-xs font-medium mb-2" :class="[isDarkMode ? 'text-amber-300' : 'text-amber-800']">{{ t('manage.settings.mcpTokenOnce') }}</p>
+              <div class="flex items-center gap-2">
+                <code class="flex-1 text-xs font-mono break-all select-all" :class="[isDarkMode ? 'text-amber-200' : 'text-amber-900']">{{ mcpPlainToken }}</code>
+                <button type="button" @click="copyMcpToken" class="p-1.5 rounded" :class="[isDarkMode ? 'hover:bg-amber-800/50' : 'hover:bg-amber-100']" :title="t('common.copy')">
+                  <CopyIcon class="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 能力授权 -->
+          <div>
+            <h4 class="text-sm font-semibold mb-3" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">{{ t('manage.settings.mcpCapabilities') }}</h4>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="space-y-1" v-for="item in [
+                { key: 'mcpAllowShare', label: 'mcpAllowShare', hint: 'mcpAllowShareHint', brief: 'mcpAllowShare' },
+                { key: 'mcpAllowCollection', label: 'mcpAllowCollection', hint: 'mcpAllowCollectionHint', brief: 'mcpAllowCollection' },
+                { key: 'mcpAllowRoom', label: 'mcpAllowRoom', hint: 'mcpAllowRoomHint', brief: 'mcpAllowRoom' }
+              ]" :key="item.key">
+                <SettingSwitch
+                  :label="t(`manage.settings.${item.label}`)"
+                  :model-value="config[item.key]"
+                  :enabled-text="t('common.enabled')"
+                  :disabled-text="t('common.disabled')"
+                  @toggle="toggleConfigFlag(item.key as any)"
+                />
+                <HelpTooltip :text="t(`manage.settings.${item.hint}`)" :summary="t(`hintBrief.${item.brief}`)" class="mt-1" />
+              </div>
+            </div>
+          </div>
+
+          <!-- 额外权限控制：IP 白名单 + 限流 -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="space-y-1">
+              <FormInput
+                v-model="config.mcpIpWhitelist"
+                :label="t('manage.settings.mcpIpWhitelist')"
+                :placeholder="t('manage.settings.mcpIpWhitelistPlaceholder')"
+              />
+              <HelpTooltip :text="t('manage.settings.mcpIpWhitelistHint')" :summary="t('hintBrief.mcpIpWhitelist')" class="mt-1" />
+            </div>
+            <div class="space-y-1">
+              <SettingNumberInput
+                v-model="config.mcpRateLimitPerMinute"
+                :label="t('manage.settings.mcpRateLimitPerMinute')"
+                :min="0"
+                :suffix="t('manage.settings.mcpRateLimitSuffix')"
+              />
+              <HelpTooltip :text="t('manage.settings.mcpRateLimitHint')" :summary="t('hintBrief.mcpRateLimit')" class="mt-1" />
+            </div>
+          </div>
+
+          <!-- 客户端配置示例 -->
+          <div>
+            <div class="flex items-center gap-2 mb-2">
+              <h4 class="text-sm font-semibold" :class="[isDarkMode ? 'text-white' : 'text-gray-900']">{{ t('manage.settings.mcpClientExample') }}</h4>
+              <HelpTooltip :text="t('manage.settings.mcpClientExampleHint')" :summary="t('hintBrief.mcpClientExample')" />
+            </div>
+            <div class="relative rounded-lg p-3" :class="[isDarkMode ? 'bg-gray-900' : 'bg-gray-800']">
+              <button type="button" @click="copy(mcpClientSnippet)"
+                class="absolute top-2 right-2 p-1.5 rounded text-gray-300 hover:bg-gray-700" :title="t('common.copy')">
+                <CopyIcon class="w-4 h-4" />
+              </button>
+              <pre class="text-xs font-mono text-gray-200 whitespace-pre-wrap break-all pr-8">{{ mcpClientSnippet }}</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 保存按钮：所有分组共用一份，切到任意 tab 都能提交当前配置 -->
+      <div class="mt-6 border-t pt-4 flex justify-end" :class="[isDarkMode ? 'border-gray-700' : 'border-gray-200']">
         <button @click="submitConfig" :disabled="isLoading"
           class="px-6 py-2.5 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
           {{ t('manage.settings.saveChanges') }}

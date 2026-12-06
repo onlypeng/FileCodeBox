@@ -1,12 +1,17 @@
 # 更新日志
 
 本文件记录**当前仓库**的实质性变更。日期为提交日期，按时间倒序。
-本项目由两个独立仓库组成（后端 `FileCodeBox`、前端 `FileCodeBoxFronted`），
-功能通常需要两侧配合，故合并记录。
+本仓库为前后端一体：后端在 `server/`，前端在 `frontend/`，功能通常需要两侧配合，故合并记录。
 
 ---
 
 ## 未发布（工作区变更）
+
+### removed
+
+- 移除「提取口令（二次口令）」功能：发送页口令输入、取件页口令弹窗、后端口令校验与
+  `access_key` 传导全部删除。所有分享现在只需取件码即可取件；数据库列 `access_code_hash`
+  保留仅为兼容存量库表结构，业务不再读写。
 
 ### docs
 
@@ -139,8 +144,8 @@
 
 ## 2026-08-27
 
-- 后端直接 serve 前端构建产物 `frontend_dist`，实现单端口部署。
-- GitHub Actions：从仓库内 `frontend_dist` 构建镜像并推送 Docker Hub。
+- 后端直接 serve 前端构建产物，实现单端口部署（当时为仓库内 `frontend_dist`；现已演进为独立产物目录 `dist/web/`，见仓库根 README）。
+- GitHub Actions：从仓库内构建产物构建镜像并推送 Docker Hub。
 - 文档站点（VitePress）与 Pages 部署。
 
 ---

@@ -1,7 +1,7 @@
 /**
  * 发送提交的选路层：把上层给的文件/备注收敛成一次调用，按输入形态选通道——
  * 多文件整包 uploadFiles 共用一个取件码，单文件按 enableChunk 走分片或预签名，
- * 纯备注也复用同一接口。三条路径都透传 accessCode，口令不在本层落地或缓存。
+ * 纯备注也复用同一接口。
  *
  * 刻意不做：不在这里做业务校验（openUpload、大小校验交给上层传入的 validateFileSize），
  * 也不统一 throw——把响应原样交回，让上层决定成功提示与记录构造。
@@ -35,8 +35,6 @@ type SubmitFileOptions = {
   validateFileSize: (file: File) => boolean
   /** 文件备注（可选）；仅备注分享（无文件）时也走此接口 */
   remark?: string
-  /** 提取口令（可选）：设置后取件必须同时提供，走独立信道降低码泄露风险 */
-  accessCode?: string
 }
 
 export function useSendSubmit(options: UseSendSubmitOptions) {
@@ -50,15 +48,13 @@ export function useSendSubmit(options: UseSendSubmitOptions) {
     expireValue: number,
     expireStyle: string,
     remark?: string,
-    chunkSizeMb?: number,
-    accessCode?: string
+    chunkSizeMb?: number
   ): Promise<ApiResponse> => {
     return uploadChunkedFile(file, {
       chunkSizeMb,
       expireValue,
       expireStyle,
       remark,
-      accessCode,
       onHashCalculated: options.onHashCalculated,
       onProgress: (progress: UploadProgress) => {
         options.onProgress(progress.percentage)
@@ -75,14 +71,12 @@ export function useSendSubmit(options: UseSendSubmitOptions) {
     file: File,
     expireValue: number,
     expireStyle: string,
-    remark?: string,
-    accessCode?: string
+    remark?: string
   ): Promise<ApiResponse<{ code?: string; name?: string }>> => {
     const code = await presignUploadFile(file, {
       expireValue,
       expireStyle: expireStyle as ExpireStyle,
       remark,
-      accessCode,
       onProgress: (progress) => {
         options.onProgress(progress.percentage)
       }
@@ -109,8 +103,7 @@ export function useSendSubmit(options: UseSendSubmitOptions) {
     enableChunk,
     chunkSizeMb,
     validateFileSize,
-    remark,
-    accessCode
+    remark
   }: SubmitFileOptions): Promise<ApiResponse | null> => {
     // 多文件共用一个取件码上传
     if (selectedFiles.length > 1) {
@@ -130,8 +123,7 @@ export function useSendSubmit(options: UseSendSubmitOptions) {
         (progress: UploadProgress) => {
           options.onProgress(progress.percentage)
         },
-        remark,
-        accessCode
+        remark
       )
 
       if (res.code === 200 && res.detail) {
@@ -155,13 +147,13 @@ export function useSendSubmit(options: UseSendSubmitOptions) {
       options.onHashCalculated(await calculateFileHash(file))
 
       return enableChunk
-        ? handleChunkUpload(file, expireValue, expireStyle, remark, chunkSizeMb, accessCode)
-        : handlePresignedUpload(file, expireValue, expireStyle, remark, accessCode)
+        ? handleChunkUpload(file, expireValue, expireStyle, remark, chunkSizeMb)
+        : handlePresignedUpload(file, expireValue, expireStyle, remark)
     }
 
     // 仅备注分享（无文件）：走发送文件接口，后端创建仅备注记录
     if (!selectedFiles.length && !selectedFile) {
-      const res = await FileService.uploadFiles([], expireValue, expireStyle, () => {}, remark, accessCode)
+      const res = await FileService.uploadFiles([], expireValue, expireStyle, () => {}, remark)
       if (res.code === 200 && res.detail) {
         return {
           code: 200,
@@ -182,16 +174,15 @@ export function useSendSubmit(options: UseSendSubmitOptions) {
     }
 
     return enableChunk
-      ? handleChunkUpload(fileToUpload, expireValue, expireStyle, remark, chunkSizeMb, accessCode)
-      : handlePresignedUpload(fileToUpload, expireValue, expireStyle, remark, accessCode)
+      ? handleChunkUpload(fileToUpload, expireValue, expireStyle, remark, chunkSizeMb)
+      : handlePresignedUpload(fileToUpload, expireValue, expireStyle, remark)
   }
 
   /** 取件（发件记录详情页刷新多文件列表用） */
-  const selectFile = (code: string, accessCode?: string) =>
-    FileService.selectFile(code, accessCode)
+  const selectFile = (code: string) => FileService.selectFile(code)
 
   /** 只读查询文件分享详情（不消耗取件次数），供发件记录查看刷新 */
-  const getFileInfo = (code: string, options?: { accessCode?: string; ownerToken?: string }) =>
+  const getFileInfo = (code: string, options?: { ownerToken?: string }) =>
     FileService.getFileInfo(code, options)
 
   /** 多文件分享 ZIP 下载 URL */

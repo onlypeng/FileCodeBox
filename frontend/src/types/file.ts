@@ -5,7 +5,6 @@
  * 分享链路里有三组极易混淆的"码/凭证"和一组易混淆的"多文件标记"：
  *   - `code`：取件码，公开的，任何人拿到都能请求取件信息
  *   - `ownerToken`：发起者凭证，**只**下发给上传者，凭它可以提前作废分享
- *   - `accessKey`：二次口令通过后服务端下发的**短期**下载 token
  * 三者泄漏任一都会导致越权，因此在这里就把语义钉死，不允许用泛指的 `token` 命名。
  *
  * ## 取舍
@@ -172,14 +171,6 @@ export interface ShareSelectResponse {
    */
   is_multi_file?: boolean
   items?: Array<{ id: number; file_name: string; file_size: number }>
-  /** 该分享是否设置了提取口令（二次口令）
-   *  语义陷阱：它只是"是否需要口令"的**预告**。为 true 时后续取件/下载请求
-   *  都必须先换到 `accessKey`，否则后端会拒绝；为 false 不代表能直接下载
-   *  （还可能受次数、过期限制）。
-   */
-  require_access_code?: boolean
-  /** 口令通过后下发的短期下载 token，多文件单项/打包下载需带上 */
-  access_key?: string
   expired_count?: number
   created_at?: string | null
   expired_at?: string | null
@@ -328,8 +319,6 @@ export interface ChunkUploadCompleteRequest {
   expire_style: string
   /** 文件备注（可选） */
   remark?: string
-  /** 提取口令（可选）：分享创建时可选的二次口令 */
-  access_code?: string
 }
 
 /**

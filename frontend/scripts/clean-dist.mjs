@@ -78,7 +78,7 @@ if (existsSync(distDir)) {
   } catch (e) {
     // 整个目录换名在 Windows 上常因目录句柄被占用而 EPERM。此时**不能**只降级成
     // 「覆盖写入」：emptyOutDir=false 会让旧 hash chunk 一直堆着，最终被同步进
-    // backend/frontend_dist 并提交。退一步逐个文件换名（不依赖目录句柄），
+    // 交付产物目录并提交。退一步逐个文件换名（不依赖目录句柄），
     // 让 Vite 从干净目录重新生成；个别文件仍被占用时留着也不阻断构建。
     const bucket = join(trashDir, String(Date.now()))
     let moved = 0

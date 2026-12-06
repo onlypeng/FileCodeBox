@@ -1,11 +1,12 @@
-# FileCodeBoxFronted
+# @filecodebox/frontend
 
-FileCodeBox 的**前端仓库**（Vue 3 + Vite + TypeScript）。后端在另一个仓库
-[FileCodeBox](https://github.com/onlypeng/FileCodeBox)；两个仓库相互独立，没有统一的父仓库。
+FileCodeBox 的**前端 workspace 包**（Vue 3 + Vite + TypeScript），与 Python 后端同仓，
+位于仓库根 `frontend/` 目录。仓库根是 pnpm workspace，统一管理工作区依赖与脚本。
 
-> 后端会直接 serve `FileCodeBox/frontend_dist` 里的构建产物。
-> **本仓库的 `dist` 不是最终交付物**——构建完必须同步回后端仓库并入库，
-> 否则 Docker 镜像里会是旧界面。详见下方「构建与同步」。
+> 调试期前后端分离：后端在 `server/` 独立运行（纯 API），本包 `pnpm dev` 起独立 dev server。
+> 正式运行用根脚本 `pnpm build:release`：先 `pnpm build` 产出 `frontend/dist`，
+> 再由 `scripts/build-release.mjs` 把后端与本包产物组装成独立目录 `dist/`（前端落在 `dist/web/`）。
+> Docker 镜像同为 multi-stage：Node 阶段编译前端、Python 阶段组装后端 + web/，不依赖入库产物。
 
 ---
 
@@ -28,12 +29,13 @@ FileCodeBox 的**前端仓库**（Vue 3 + Vite + TypeScript）。后端在另一
 
 ## 本地开发
 
-环境要求：Node.js 20+，可用的包管理器（仓库同时提供 `package-lock.json` 与 `pnpm-lock.yaml`，
-下文以 npm 为例）。
+环境要求：Node.js 20+。包管理器统一为 pnpm（由 corepack 管理，版本锁定在根 `package.json`
+的 `packageManager` 字段），所有命令在**仓库根**执行。
 
 ```bash
-npm install
-npm run dev
+corepack enable     # 首次执行
+pnpm install
+pnpm dev
 ```
 
 开发服务器默认 `http://localhost:5173`，绑定 `0.0.0.0` 以便局域网设备访问。
@@ -45,25 +47,29 @@ npm run dev
 因此**必须先启动后端**，否则页面拿不到配置。
 
 ```bash
-# 另一个终端，在后端仓库根目录执行
-cd ../FileCodeBox
+# 另一个终端，在 server/ 下启动（迁移执行依赖该目录为 CWD）
+# 虚拟环境创建与依赖安装见仓库根 readme.md
+cd server
 .venv/Scripts/python.exe main.py        # Windows
-# python main.py                        # Linux/macOS
+# python main.py                        # Linux/macOS（已激活 .venv）
 ```
 
 ---
 
 ## 常用命令
 
+以下命令均在**仓库根**执行（pnpm workspace 脚本）：
+
 | 命令 | 作用 |
 |------|------|
-| `npm run dev` | 启动开发服务器（5173） |
-| `npm run type-check` | `vue-tsc --build --force`，只做类型检查 |
-| `npm run check:architecture` | 校验分层边界与导入规则 |
-| `npm run build` | `clean-dist` → `check:architecture` → `type-check` → `vite build` |
-| `npm run preview` | 本地预览构建产物 |
-| `npm run lint` | ESLint 自动修复 |
-| `npm run format` | Prettier 格式化 `src/` |
+| `pnpm dev` | 启动开发服务器（5173） |
+| `pnpm typecheck` | `vue-tsc --build --force`，只做类型检查 |
+| `pnpm --filter @filecodebox/frontend check:architecture` | 校验分层边界与导入规则 |
+| `pnpm build` | `clean` → `check:architecture` → `check:i18n` → `typecheck` → `build:only` |
+| `pnpm build:release` | `pnpm build` + 组装独立产物 `dist/`（后端 + web/） |
+| `pnpm preview` | 本地预览构建产物 |
+| `pnpm lint` | ESLint 自动修复 |
+| `pnpm format` | Prettier 格式化 `src/` |
 
 > **`typecheck 通过 ≠ 能构建。**`vue-tsc` 与 `@vue/compiler-sfc` 检查的规则集不同：
 > 在 `<script setup>` 里写 `export interface` / `export const` 时类型检查完全不报错，
@@ -74,27 +80,25 @@ cd ../FileCodeBox
 
 ## 构建与同步（必读）
 
+所有命令在**仓库根**执行，使用 pnpm 统一脚本：
+
 ```bash
-npm run build
+corepack enable                 # 首次：按根 package.json 激活 pnpm
+pnpm install                    # 安装整个 workspace 的依赖
+pnpm dev                        # 启动前端 dev server（5173）
+pnpm build                      # 只构建前端 → frontend/dist
+pnpm build:release              # 构建 + 组装独立产物 → dist/（后端 + web/）
+pnpm typecheck / lint / format  # 统一校验与格式化
 ```
 
-构建前置步骤 `scripts/clean-dist.mjs` 会先清理 `dist`：项目配置了
+`pnpm build` 的前置步骤 `scripts/clean-dist.mjs` 会先清理 `dist`：项目配置了
 `emptyOutDir: false`，不清理的话带 hash 的旧 chunk 会不断累积。
 清理失败时脚本会 **rename 隔离**而不是中断构建（这个环境里批量删除大目录常被拦截）。
 
-构建完成后，把产物同步到后端仓库：
-
-```bash
-# 在两仓库的共同父目录执行
-python .workbuddy/sync_dist.py          # 覆盖式复制 dist → FileCodeBox/frontend_dist
-cd FileCodeBox
-git add frontend_dist
-```
-
-同步后务必确认**入口 chunk 已入库**（`frontend_dist/assets/index-*.js`）——
-Dockerfile 直接 `COPY . .`，产物缺失会打出没有前端的镜像。
-若 `git ls-files frontend_dist` 里残留了上一次构建的 hash 文件，用
-`git rm --pathspec-from-file=<清单>` 清掉，保持索引与磁盘精确一致。
+`pnpm build:release` 在构建后调用根 `scripts/build-release.mjs`，把 `server/` 复制到
+`dist/` 根、把 `frontend/dist` 复制为 `dist/web/`。后端通过 `BASE_DIR / "web"` 读取页面，
+源码布局（`server/`）下该目录不存在、走主题模板回退，产物布局（`dist/` 或镜像 `/app`）下
+由脚本注入。`dist/` 不入库——源码仓只维护 `server/` 与 `frontend/` 两份源码。
 
 ---
 

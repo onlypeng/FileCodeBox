@@ -18,7 +18,7 @@
         :class="[
           isDarkMode
             ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500'
-            : 'border-gray-300 hover:border-gray-400 placeholder-gray-500',
+            : 'bg-white border-gray-300 hover:border-gray-400 placeholder-gray-500',
           disabled ? 'opacity-50 cursor-not-allowed' : '',
           error ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
         ]"

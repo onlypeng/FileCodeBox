@@ -22,8 +22,11 @@
 | `robotsText` | string | `User-agent: *\nDisallow: /` | robots.txt 内容 |
 | `showAdminEntry` | int | `1` | 首页底部是否显示「进入后台」图标入口（1=显示）。只隐藏入口，不改变鉴权：直接访问 `/#/login` 仍可登录 |
 | `showAdminAddr` | int | `0` | 历史遗留字段，无实际读取点，保留仅为兼容旧配置；请改用 `showAdminEntry` |
-| `opacity` | float | `0.9` | 界面透明度（0~1） |
-| `background` | string | `""` | 自定义背景图 URL，空 = 默认背景 |
+| `opacity` | float | `0.9` | 背景图不透明度（0~1） |
+| `background` | string | `""` | 全站背景图 URL（所有页面共用），空 = 默认渐变背景 |
+| `glassEffect` | int | `1` | 页面卡片如何适应背景图：`0` = 实色卡片；`1` = 磨砂玻璃（半透明 + 模糊）；`2` = 半透明（不模糊） |
+| `glassBlur` | int | `12` | 磨砂模糊半径（1~30 px），仅 `glassEffect=1` 生效 |
+| `glassOpacity` | float | `0.82` | 卡片不透明度；后台可调 0.7~1，值越小背景透出越多，前端为保证文字可读性按 0.7 下限渲染，仅 `glassEffect≠0` 生效 |
 | `themesSelect` / `themesChoices` | string / list | `themes/2024` / 两个内置主题 | 旧版主题选择；**dist 部署不参与**，仅作兼容保留 |
 | `spaTheme` | string | `light` | 前端默认主题：`light` / `dark` / `enterprise`，由主题管理模块写入 |
 
@@ -70,7 +73,14 @@
 |---|---|---|---|
 | `admin_token` | string | `FileCodeBox2023` | 管理员口令，**首次登录强制修改** |
 | `adminSessionExpireDays` | int | `30` | 后台登录令牌有效期（天，1~365）。只影响新签发的令牌，已登录会话按签发时的有效期走完 |
-| `mcpRequireToken` | int | `0` | MCP（`/mcp`）是否强制管理员令牌。`0` = 跟随「允许游客上传」策略；`1` = 即使开放游客上传，Agent 也必须带令牌才能创建分享（`initialize` / `tools/list` 始终匿名可用） |
+| `mcpRequireToken` | int | `0` | MCP 旧版兜底鉴权，仅当未配置独立口令时生效。`0` = 跟随「允许游客上传」；`1` = 必须管理员令牌（`initialize` / `tools/list` 始终匿名可用） |
+| `mcpEnabled` | int | `1` | MCP 接入总开关。`0` = `tools/list` 为空且所有 `tools/call` 返回 403 |
+| `mcpAccessTokenHash` | str | `""` | MCP 独立接入口令的 pbkdf2 哈希（后台生成、明文只回一次；config/get 脱敏为 `******`）。留空 = 回退旧策略 |
+| `mcpAllowShare` | int | `1` | 授权文件分享工具 `share_text` / `share_file` |
+| `mcpAllowCollection` | int | `1` | 授权收件箱工具 `create_collection` / `deliver_to_collection` |
+| `mcpAllowRoom` | int | `1` | 授权临时房间工具 `create_room` |
+| `mcpIpWhitelist` | str | `""` | MCP `tools/call` 的 IP 白名单，逗号分隔，支持 CIDR；空 = 不限制 |
+| `mcpRateLimitPerMinute` | int | `0` | 每 IP 每分钟 MCP 调用上限（进程内滑动窗口），`0` = 不限 |
 | `errorMinute` | int | `1` | 取件码猜错限流窗口（分钟） |
 | `errorCount` | int | `10` | 窗口内允许的猜错次数 |
 | `auditLogRetentionDays` | int | `90` | 审计日志保留天数（0=不清理） |
@@ -212,9 +222,9 @@ python .workbuddy/mysql_local.py install
 #    DB_PASSWORD=******
 #    DB_NAME=filecodebox
 
-# 3) 安装驱动后重启
+# 3) 安装驱动后重启（后端源码在 server/）
 pip install asyncmy     # 或 aiomysql（纯 Python，无需编译）
-python main.py
+cd server && python main.py
 ```
 
 **空库会自动建表。** 目标库没有 `filecodes` 表时，启动按模型直接建出最新结构

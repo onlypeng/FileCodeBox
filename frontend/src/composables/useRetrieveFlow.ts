@@ -1,12 +1,10 @@
 /**
  * 取件页主流程：先判码类型（普通/收件箱管理码/取件码/投递码）再分流，并维护
- * 口令弹窗、记录缓存与下载。设了提取口令的分享会返回 403，这里靠 detail 含
- * "提取口令"识别，弹窗重试期间不报错、也不清掉待取件码（主输入框 finally 会清空）。
+ * 记录缓存与下载。
  *
  * 边界：记录"查看"用 getFileInfo 只读刷新，不消耗取件次数，只有 selectFile 才扣；
  * 下载直链带短期签名，过期/404 时把本地记录标为过期而非静默失败。
  */
-import { isAccessCodeRequiredError } from '@/utils/access-code-error'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
@@ -121,7 +119,7 @@ export function useRetrieveFlow() {
   const checkCodeType = (code: string) => FileService.checkCodeType(code)
 
   /** 取件（普通文件码/多文件码；消耗取件次数） */
-  const selectFile = (code: string, accessCode?: string) => FileService.selectFile(code, accessCode)
+  const selectFile = (code: string) => FileService.selectFile(code)
 
   /** 只读查询文件分享详情（不消耗次数），供记录查看刷新剩余次数/文件列表/过期状态 */
   const getFileInfo = (code: string) => FileService.getFileInfo(code)
@@ -133,20 +131,9 @@ export function useRetrieveFlow() {
   const getManageInfo = (code: string) => CollectionService.getManageInfo(code)
 
 
-  // ===== 提取口令（二次口令）=====
-  const accessDialogVisible = ref(false)
-  const accessDialogError = ref('')
-  const accessDialogLoading = ref(false)
-  /** 待取件的码：弹窗重试时用（主输入框在 finally 里会被清空） */
-  const pendingAccessCode = ref('')
-  /** 设了口令的多文件分享：口令通过后拿到的短期下载 token */
-  const multiFileAccessKey = ref('')
-
-  // 判定统一放到 utils/access-code-error（与 HomeView 共用）
-
-  /** 执行取件：普通分享与口令分享共用（口令未设置时参数字段为空） */
-  const performSelect = async (selectCode: string, accessCodeValue?: string) => {
-    const res = await FileService.selectFile(selectCode, accessCodeValue)
+  /** 执行取件 */
+  const performSelect = async (selectCode: string) => {
+    const res = await FileService.selectFile(selectCode)
     if (res.code !== 200 || !res.detail) {
       alertStore.showAlert(t('retrieve.messages.retrieveFailure') + res.detail, 'error')
       return
@@ -159,7 +146,6 @@ export function useRetrieveFlow() {
       size: number
       is_multi_file?: boolean
       items?: MultiFileItem[]
-      access_key?: string
     }
 
     // 多文件模式
@@ -167,12 +153,9 @@ export function useRetrieveFlow() {
       isMultiFile.value = true
       multiFileItems.value = detail.items
       multiFileCode.value = detail.code
-      // 口令保护的分享：单项/打包下载都要带这个 token
-      multiFileAccessKey.value = detail.access_key || ''
     } else {
       isMultiFile.value = false
       multiFileItems.value = []
-      multiFileAccessKey.value = ''
     }
 
     const newFileData = createRecord(detail)
@@ -189,40 +172,6 @@ export function useRetrieveFlow() {
       showPreview.value = true
     }
     alertStore.showAlert(t('retrieve.messages.retrieveSuccess'), 'success')
-  }
-
-  /** 提交口令并重试取件；口令错误时保留弹窗，就地提示 */
-  const submitAccessCode = async (value: string) => {
-    const trimmed = (value || '').trim()
-    if (!trimmed) {
-      accessDialogError.value = t('retrieve.accessCode.required')
-      return
-    }
-    accessDialogLoading.value = true
-    try {
-      await performSelect(pendingAccessCode.value, trimmed)
-      accessDialogVisible.value = false
-      accessDialogError.value = ''
-      pendingAccessCode.value = ''
-    } catch (err: unknown) {
-      if (isAccessCodeRequiredError(err)) {
-        accessDialogError.value = getErrorMessage(err, t('retrieve.accessCode.invalid'))
-      } else {
-        accessDialogVisible.value = false
-        alertStore.showAlert(
-          getErrorMessage(err, t('retrieve.messages.networkError')),
-          'error'
-        )
-      }
-    } finally {
-      accessDialogLoading.value = false
-    }
-  }
-
-  const cancelAccessCode = () => {
-    accessDialogVisible.value = false
-    accessDialogError.value = ''
-    pendingAccessCode.value = ''
   }
 
   const handleSubmit = async () => {
@@ -360,13 +309,6 @@ export function useRetrieveFlow() {
       // 普通文件码 → 原有取件逻辑
       await performSelect(code.value)
     } catch (err: unknown) {
-      // 设了提取口令的分享：不弹错误提示，直接引导输入口令后重试
-      if (isAccessCodeRequiredError(err)) {
-        pendingAccessCode.value = code.value
-        accessDialogError.value = ''
-        accessDialogVisible.value = true
-        return
-      }
       const errorMessage = getErrorMessage(err, t('retrieve.messages.unknownError'))
       alertStore.showAlert(t('retrieve.messages.networkError') + errorMessage, 'error')
     } finally {
@@ -386,12 +328,12 @@ export function useRetrieveFlow() {
   const downloadMultiFileItem = (itemId: number) => {
     const item = multiFileItems.value.find(i => i.id === itemId)
     const filename = item?.file_name || undefined
-    void downloadFile(CollectionService.getMultiFileDownloadUrl(itemId, multiFileCode.value, multiFileAccessKey.value), filename, { expiredMessage: t('fileDetail.expired') || '已过期，无法下载' })
+    void downloadFile(CollectionService.getMultiFileDownloadUrl(itemId, multiFileCode.value), filename, { expiredMessage: t('fileDetail.expired') || '已过期，无法下载' })
       .then(result => handleDownloadResult(result, multiFileCode.value))
   }
 
   const downloadMultiFileZip = () => {
-    void downloadFile(CollectionService.getMultiFileZipUrl(multiFileCode.value, multiFileAccessKey.value), `${multiFileCode.value}.zip`, { expiredMessage: t('fileDetail.expired') || '已过期，无法下载' })
+    void downloadFile(CollectionService.getMultiFileZipUrl(multiFileCode.value), `${multiFileCode.value}.zip`, { expiredMessage: t('fileDetail.expired') || '已过期，无法下载' })
       .then(result => handleDownloadResult(result, multiFileCode.value))
   }
 
@@ -491,11 +433,9 @@ export function useRetrieveFlow() {
       downloadSingleRecordFile(modal.record)
       return
     }
-    // 口令保护的分享：仅当弹窗对应的就是刚取件成功的那个码时才带 token
-    const recordModalKey = modal.code === multiFileCode.value ? multiFileAccessKey.value : ''
     const item = modal.items.find(i => i.id === itemId)
     const filename = item?.file_name || undefined
-    void downloadFile(CollectionService.getMultiFileDownloadUrl(itemId, modal.code, recordModalKey), filename, {
+    void downloadFile(CollectionService.getMultiFileDownloadUrl(itemId, modal.code), filename, {
       isExpired: isRecordExpired(modal.expiredAt, modal.expireStyle),
       expiredMessage: t('fileDetail.expired')
     }).then(result => handleDownloadResult(result, modal.code))
@@ -503,9 +443,8 @@ export function useRetrieveFlow() {
 
   const downloadRecordModalZip = () => {
     const modal = recordModal.value
-    const recordModalKey = modal.code === multiFileCode.value ? multiFileAccessKey.value : ''
     // 单文件与多文件统一打包下载
-    void downloadFile(CollectionService.getMultiFileZipUrl(modal.code, recordModalKey), `${modal.code}.zip`, {
+    void downloadFile(CollectionService.getMultiFileZipUrl(modal.code), `${modal.code}.zip`, {
       isExpired: isRecordExpired(modal.expiredAt, modal.expireStyle),
       expiredMessage: t('fileDetail.expired')
     }).then(result => handleDownloadResult(result, modal.code))
@@ -628,11 +567,6 @@ export function useRetrieveFlow() {
     collectionDeliveryCode,
     deliveryRedirectCode,
     recordModal,
-    accessDialogVisible,
-    accessDialogError,
-    accessDialogLoading,
-    submitAccessCode,
-    cancelAccessCode,
     checkCodeType,
     selectFile,
     getFileInfo,

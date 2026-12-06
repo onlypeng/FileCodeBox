@@ -1,16 +1,15 @@
 <template>
   <div
     :class="[
-      'min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 transition-colors duration-200 relative overflow-hidden',
+      'login-page-root min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 transition-colors duration-200 relative overflow-hidden',
       isDarkMode ? 'bg-gray-900' : 'bg-gray-50'
     ]"
   >
     <div class="absolute inset-0 z-0">
-      <div class="cyber-grid"></div>
       <div class="floating-particles"></div>
     </div>
     <div
-      class="max-w-md w-full space-y-8 backdrop-blur-lg bg-opacity-20 p-8 rounded-xl border border-opacity-20"
+      class="glass-surface max-w-md w-full space-y-8 backdrop-blur-lg bg-opacity-20 p-8 rounded-xl border border-opacity-20"
       :class="[isDarkMode ? 'bg-gray-800 border-gray-600' : 'bg-white/70 border-gray-200']"
     >
       <div>
@@ -175,17 +174,6 @@ input:focus {
 
 button:active:not(:disabled) {
   transform: scale(0.98);
-}
-
-.cyber-grid {
-  background-image:
-    linear-gradient(transparent 95%, rgba(99, 102, 241, 0.1) 50%),
-    linear-gradient(90deg, transparent 95%, rgba(99, 102, 241, 0.1) 50%);
-  background-size: 30px 30px;
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  opacity: 0.5;
 }
 
 .floating-particles {

@@ -106,7 +106,8 @@ services:
 
 ## 版本号从哪来
 
-仓库根的 `VERSION` 文件是唯一事实来源（`core/version.py` 读取）。
+源码布局下 `server/VERSION` 文件是唯一事实来源（`server/core/version.py` 读取）；
+独立产物布局（`dist/` 或镜像 `/app`）下该文件位于产物根。
 `/health`、`/api/v1/config` 的 `meta.version`、MCP 的 `serverInfo.version` 都取它，
 改版本只改一个文件、重启服务即生效。
 

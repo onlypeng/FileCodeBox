@@ -201,7 +201,7 @@ Authorization: Bearer <管理员 Token>
 - `serverWorkers` / `serverHost` / `serverPort`：进程启动期参数，需重启生效（保存时会给出提示）。
 - `dbType` / `dbHost` / `dbPort` / `dbName` / `dbUser` / `dbPassword` / `dbSchema` / `redisUrl`：
   必须通过环境变量/配置文件设置并重启，后台提交变更会明确返回 400。
-- `themesSelect`：使用构建产物 `frontend_dist` 部署时不参与页面渲染，保存时会给出提示。
+- `themesSelect`：使用独立产物 `dist/`（或镜像 `/app`，前端在 `web/`）部署时不参与页面渲染，保存时会给出提示。
 
 **配置存储位置：**
 - 数据库：`data/filecodebox.db`

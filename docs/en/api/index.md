@@ -1,8 +1,8 @@
 # API Reference
 
 > Compiled from the routes actually registered in this repository
-> (`apps/base/views.py`, `apps/admin/views.py`). When in doubt, the code wins.
-> Router prefixes are mounted in `main.py`.
+> (`server/apps/base/views.py`, `server/apps/admin/views.py`). When in doubt, the code wins.
+> Router prefixes are mounted in `server/main.py`.
 
 ## Conventions
 
@@ -34,7 +34,6 @@ File-download endpoints return a binary stream directly, without this wrapper.
 | None | Retrieval, delivery, read-only room info (subject to `openUpload`) |
 | `Authorization: Bearer <JWT>` | All `/admin/*` except `POST /admin/login`; uploads when `openUpload=0` |
 | Pickup `code` | Retrieval and download |
-| `access_code` | Shares protected by a secondary passcode |
 | `owner_token` | Revocation, sender viewing their own share details |
 | Member token | Room write endpoints ("currently online **or** holds a member token") |
 
@@ -80,12 +79,10 @@ Common form fields:
 | `expire_value` | int | `1` | Expiry value |
 | `expire_style` | str | `day` | `day` / `hour` / `minute` / `count` / `forever` |
 | `remark` | str | `""` | Remark; the shared content itself when no file is attached |
-| `access_code` | str | empty | Secondary passcode (2–32 chars); only a PBKDF2 hash is stored |
 
 ```bash
 curl -X POST "http://localhost:12345/share/file/" \
-  -F "file=@./a.txt" -F "expire_value=1" -F "expire_style=day" \
-  -F "access_code=pass2026"
+  -F "file=@./a.txt" -F "expire_value=1" -F "expire_style=day"
 
 # Text-only
 curl -X POST "http://localhost:12345/share/file/" -F "remark=text to share"
@@ -97,15 +94,9 @@ you need it to revoke or to view your own share details.
 ### `POST /share/select/`
 
 ```json
-{ "code": "ABCD12", "access_code": "pass2026" }
+{ "code": "ABCD12" }
 ```
 
-- A missing/wrong passcode returns `403` and **does not consume a download count**
-  (otherwise a few guesses become a denial of service). It still counts toward failure
-  rate limiting and the audit log.
-- For passcode-protected shares the response includes `access_key`; subsequent
-  `/share/download/item` and `/share/zip` calls must carry it (those two endpoints
-  used to accept only the pickup code, which allowed bypassing the passcode).
 - Count-based shares decrement only after all checks pass.
 
 ### `GET /share/select/info/`
@@ -145,7 +136,7 @@ SHA-256; a client-supplied hash is never trusted (cache-poisoning defense).
 | `GET` | `/presign/upload/status/{upload_id}` | Session status |
 | `DELETE` | `/presign/upload/{upload_id}` | Cancel session |
 
-`access_code` / `expire_value` / `expire_style` / `remark` are accepted at proxy or confirm.
+`expire_value` / `expire_style` / `remark` are accepted at proxy or confirm.
 
 ---
 
@@ -296,10 +287,10 @@ environment variables / config file and restart.
 
 ## Migration notes
 
-- Migrations run automatically at every startup, live in `apps/base/migrations/`,
+- Migrations run automatically at every startup, live in `server/apps/base/migrations/`,
   and must be **idempotent**.
 - A new migration's function **must be named `migrate()`**: the runner checks
   `hasattr(module, "migrate")`, so naming it `upgrade()` causes a **silent skip**
   (the log still prints "executing migration" but nothing happens) until a runtime
   `no such column` error exposes it.
-- Latest migration: `migrations_033.py` (`FileCodes.access_code_hash`).
+- Migrations run in numeric order; latest is `migrations_033.py` (adds the now-deprecated `access_code_hash` column, kept only for legacy schema compatibility).

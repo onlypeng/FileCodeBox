@@ -116,14 +116,27 @@ proxy forwards `Upgrade`, and only then suspect the CDN.
 
 ```bash
 git clone https://github.com/onlypeng/FileCodeBox.git
-cd FileCodeBox
+cd FileCodeBox/server
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS: source .venv/bin/activate && pip install -r requirements.txt
 .venv/Scripts/python.exe main.py
 ```
 
-The repository already contains the built frontend in `frontend_dist`, so no extra build
-step is needed.
+The backend source lives in `server/`. During development the frontend and backend run
+separately (the command above starts the API only; without a frontend bundle it falls back to
+the theme template) — start the frontend dev server with `pnpm install && pnpm dev` from the
+repo root.
+
+For production or packaging, run `corepack enable && pnpm install && pnpm build:release` from
+the repo root. It assembles `server/` and the compiled frontend into a self-contained artifact
+directory `dist/` (frontend at `dist/web/`), with a single port serving both API and UI:
+
+```bash
+cd dist && python main.py
+```
+
+The image is built the same way via multi-stage: Node compiles `frontend/`, Python assembles
+the backend + web/ — no build artifact is committed (`dist/` is gitignored).
 
 ## Usage
 
