@@ -92,7 +92,7 @@ jobs:
             echo "::error::前端产物不完整，拒绝构建"; exit 1; }
           # 后端代码不得残留旧的 frontend_dist 引用
           if grep -rn "frontend_dist" dist --include='*.py'; then
-            echo "::error::后端仍引用已废弃的 frontend_dist 目录"; exit 1; }
+            echo "::error::后端仍引用已废弃的 frontend_dist 目录"; exit 1; fi
           echo "独立产物构建与校验通过：后端 + web/（$count 个 assets，入口引用齐全）"
 
       - name: Resolve image names
