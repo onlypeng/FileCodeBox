@@ -28,8 +28,10 @@ const distDir = join(rootDir, 'dist')
 const webDest = join(distDir, 'web')
 
 // 后端复制时排除的条目：测试、缓存、本地环境文件不进交付产物。
+// data 也必须排除：那是本地开发库与上传件（含管理员口令哈希），交付物里只应留空目录，
+// 由应用首次启动时自建；否则 `cp -r server dist` 会把开发数据当成发布数据发出去。
 const SERVER_EXCLUDES = new Set([
-  'tests', '__pycache__', '.pytest_cache', '.pytest_tmp', '.venv', 'pytest.ini',
+  'tests', '__pycache__', '.pytest_cache', '.pytest_tmp', '.venv', 'pytest.ini', 'data',
 ])
 
 // 本地 .env 一律排除（含 .env.local 等变体），但保留 .env.example / .env.mysql.example 模板，
@@ -129,11 +131,13 @@ if (!existsSync(join(serverDir, 'main.py'))) {
 }
 
 mkdirSync(distDir, { recursive: true })
-// 后端同步：过滤函数递归排除缓存/本地 .env；清理时保护 web/（前端产物由下一次同步负责）。
+// 后端同步：过滤函数递归排除缓存/本地 .env/data；清理时保护 web/（前端产物由下一次同步负责）
+// 与 data/（可能是有人正在 dist/ 里跑着服务的活数据 —— 只跳过复制，绝不能顺手删掉）。
 const backendFilter = (name) => !isExcluded(name)
-const removedBackend = syncDir(serverDir, distDir, backendFilter, new Set(['web']))
+const backendProtect = new Set(['web', 'data'])
+const removedBackend = syncDir(serverDir, distDir, backendFilter, backendProtect)
 // 清除被过滤后残留的空目录（如 __pycache__）：非空目录 rmdir 会抛错并被吞掉，安全。
-pruneEmptyDirs(distDir, new Set(['web']))
+pruneEmptyDirs(distDir, backendProtect)
 const removedWeb = syncDir(webSrc, webDest)
 
 // 交付自检

@@ -76,6 +76,8 @@ jobs:
             echo "::error::dist/web/index.html 缺失，前端产物未注入"; exit 1; }
           test ! -e dist/tests || {
             echo "::error::dist/tests 不应出现在交付产物中"; exit 1; }
+          test ! -e dist/data || {
+            echo "::error::dist/data 不应出现在交付产物中（本地开发库/上传件）"; exit 1; }
           count=$(find dist/web/assets -maxdepth 1 -type f | wc -l)
           test "$count" -gt 0 || {
             echo "::error::dist/web/assets 为空，镜像会打出空白界面"; exit 1; }
