@@ -261,7 +261,34 @@ docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
 
 改过源码要自己构建时，用 `--build` 并把 `FCB_IMAGE` 设成本地标签即可。
 
-已经有现成 MySQL、只想要一个应用容器时，直接注入环境变量即可（库必须先建好，账号需要有建表权限）：
+### 使用已有数据库（只起应用容器）
+
+已有 MySQL（宿主机或独立实例）时，用仓库根的 `docker-compose.existing-db.yml` 只启动应用，
+不再创建 MySQL 容器。库必须先建好，账号需要有建表权限。
+
+```bash
+# 同目录 .env：JWT_SECRET / ENCRYPTION_KEY / DB_PASSWORD / DB_HOST 等
+docker compose -f docker-compose.existing-db.yml up -d
+```
+
+连接地址怎么填：
+
+- **宿主机上的库**：`DB_HOST=host.docker.internal`，不要用 `127.0.0.1`——
+  容器里它指向容器自身。Linux 上该域名由 compose 的 `extra_hosts: host-gateway` 解析。
+- **独立服务器 / 云上的库**：`DB_HOST` 填真实 IP 或域名，并确保网络可达。
+- **同一 compose 网络里的其它容器**：`DB_HOST` 填服务名。
+
+账号授权是常见坑。本地开发库常只授权了 `fcb@localhost` 与 `fcb@127.0.0.1`，容器经
+`host.docker.internal` 连过来时 MySQL 看到的是 Docker 网关 IP，会报 `Access denied`。
+需要补一条授权（生产上把 `%` 收窄到容器网段，如 `'fcb'@'172.18.%'`）：
+
+```sql
+CREATE USER IF NOT EXISTS 'fcb'@'%' IDENTIFIED BY '数据库口令';
+GRANT ALL PRIVILEGES ON filecodebox.* TO 'fcb'@'%';
+FLUSH PRIVILEGES;
+```
+
+如果更习惯 `docker run`，等价写法是：
 
 ```bash
 docker run -d --restart always -p 12345:12345 \
@@ -271,6 +298,8 @@ docker run -d --restart always -p 12345:12345 \
   -e DB_USER=fcb -e DB_PASSWORD=****** -e DB_NAME=filecodebox \
   --name filecodebox onlypeng/filecodebox:latest
 ```
+
+已有数据不会丢：启动时只做幂等的建表与补列，不会清空旧数据。
 
 ### 数据库方言差异
 

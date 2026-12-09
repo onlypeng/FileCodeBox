@@ -122,6 +122,19 @@ docker compose -f docker-compose.mysql.yml --env-file .env.mysql up -d
 首次启动连的是空库，会自动建出全部表；数据分别落在命名卷 `fcb-mysql` 与 `fcb-data`，
 数据库端口不对宿主机映射。参数细节见[切换数据库](./docs/guide/configuration.md#切换数据库)。
 
+### 连接已有数据库（不新建 MySQL 容器）
+
+已有 MySQL（宿主机或独立实例）时，用 `docker-compose.existing-db.yml` 只起应用容器：
+
+```bash
+# 在同目录 .env 填好 JWT_SECRET / ENCRYPTION_KEY / DB_PASSWORD / DB_HOST 等
+docker compose -f docker-compose.existing-db.yml up -d
+```
+
+`DB_HOST` 默认 `host.docker.internal`（指向宿主机）；远程库填真实 IP 或域名。
+注意容器里不能用 `127.0.0.1` 指向宿主机的库，且已有库的账号要放行容器来源 IP。
+详见[使用已有数据库](./docs/guide/configuration.md#使用已有数据库只起应用容器)。
+
 ### 仓库结构（源码 / 产物分离）
 
 ```text

@@ -124,6 +124,21 @@ The first start hits an empty database and creates the full schema. Data lives i
 volumes `fcb-mysql` and `fcb-data`, and the database port is not published to the host.
 See [Switching databases](./docs/en/guide/configuration.md#switching-databases) for details.
 
+### Using an existing database (no MySQL container)
+
+If MySQL is already running (on the host or as a standalone instance), use
+`docker-compose.existing-db.yml` to start only the application container:
+
+```bash
+# Fill in JWT_SECRET / ENCRYPTION_KEY / DB_PASSWORD / DB_HOST etc. in a local .env
+docker compose -f docker-compose.existing-db.yml up -d
+```
+
+`DB_HOST` defaults to `host.docker.internal` (the host machine); for a remote database use its
+real IP or hostname. Inside a container, `127.0.0.1` points to the container itself, not the
+host, and the database account must allow connections from the container's IP/range.
+See [Using an existing database](./docs/en/guide/configuration.md#using-an-existing-database-app-container-only).
+
 ### Repository layout (source / artifact separated)
 
 ```text

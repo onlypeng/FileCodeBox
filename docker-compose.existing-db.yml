@@ -1,0 +1,56 @@
+# 使用「已有数据库」部署：本文件只启动应用容器，不再创建 MySQL 容器。
+# 适用于宿主机上已跑着 MySQL、或使用独立的 MySQL/PostgreSQL 服务。
+#
+# 用法：
+#   1) 在同目录 .env 中填好下列变量（见文件末尾的 .env 示例）
+#   2) docker compose -f docker-compose.existing-db.yml up -d
+#
+# 关键点：
+#   - 容器里不能用 127.0.0.1 指向宿主机的库，那指向容器自身；宿主机上的库用
+#     host.docker.internal（Linux 需靠下面的 extra_hosts 解析到宿主机网关）。
+#   - 已有库的账号必须允许来自容器网段/IP 的连接，否则 MySQL 会报 Access denied
+#     （本地开发库常只授权了 localhost / 127.0.0.1，需补一个 host 授权）。
+#   - JWT_SECRET / ENCRYPTION_KEY 用 :? 强制展开，缺失时 compose 直接拒绝启动，
+#     避免回退到默认口令派生的弱密钥。
+
+services:
+  filecodebox:
+    image: ${FCB_IMAGE:-onlypeng/filecodebox:latest}
+    # 改过源码想本地构建时，注释掉上面的 image、启用下面四行，并在命令末尾加 --build。
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    container_name: filecodebox
+    restart: unless-stopped
+    ports:
+      - "12345:12345"
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 设置 JWT_SECRET（openssl rand -hex 32）}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?请在 .env 设置 ENCRYPTION_KEY（openssl rand -hex 32）}
+
+      DB_TYPE: ${DB_TYPE:-mysql}
+      DB_HOST: ${DB_HOST:-host.docker.internal}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-fcb}
+      DB_PASSWORD: ${DB_PASSWORD:?请在 .env 设置已有数据库的口令}
+      DB_NAME: ${DB_NAME:-filecodebox}
+      # 保持单进程：多 worker 需同时满足「数据库可并发写」与「已配 redisUrl」。
+      WORKERS: "1"
+    extra_hosts:
+      # Linux 上让容器能解析 host.docker.internal；Windows/Mac 保留也无害。
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - fcb-data:/app/data
+
+volumes:
+  fcb-data:
+    external: false
+
+# 同目录 .env 示例（替换占位值）：
+#   JWT_SECRET=<openssl rand -hex 32 的输出>
+#   ENCRYPTION_KEY=<另一个 openssl rand -hex 32 的输出>
+#   DB_HOST=host.docker.internal   # 宿主机上的库；远程库填真实 IP / 域名即可
+#   DB_PORT=3306
+#   DB_USER=fcb
+#   DB_PASSWORD=<已有数据库的口令>
+#   DB_NAME=filecodebox

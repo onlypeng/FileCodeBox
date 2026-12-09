@@ -37,6 +37,20 @@ volumes:
     external: false
 ```
 
+#### 使用已有数据库
+
+已有 MySQL 不想再起一个容器时，用仓库根目录的 `docker-compose.existing-db.yml`（只启动应用）：
+
+```bash
+# 同目录 .env 填 JWT_SECRET / ENCRYPTION_KEY / DB_PASSWORD / DB_HOST 等
+docker compose -f docker-compose.existing-db.yml up -d
+```
+
+`DB_HOST` 默认 `host.docker.internal`（宿主机上的库）；远程库填真实 IP 或域名。
+注意两点：容器里的 `127.0.0.1` 指向容器自身，不是宿主机；已有库的账号要放行容器来源 IP
+（本地开发库常只授权了 `localhost` / `127.0.0.1`，需要补授权）。详见
+[使用已有数据库](./configuration.md#使用已有数据库只起应用容器)。
+
 #### 环境变量
 
 | 变量 | 默认值 | 说明 |

@@ -288,8 +288,38 @@ Deliberate choices:
 When you change the source and want to build locally, pass `--build` and set `FCB_IMAGE` to
 a local tag.
 
-If you already run MySQL and only want the app container, inject the variables directly (the
-database must exist, and the account needs permission to create tables):
+### Using an existing database (app container only)
+
+If MySQL is already running (on the host or as a standalone instance), use
+`docker-compose.existing-db.yml` from the repository root to start only the application — no
+MySQL container is created. The database must exist and the account needs table-creation rights.
+
+```bash
+# Local .env: JWT_SECRET / ENCRYPTION_KEY / DB_PASSWORD / DB_HOST etc.
+docker compose -f docker-compose.existing-db.yml up -d
+```
+
+How to fill in the host:
+
+- **Database on the host machine**: `DB_HOST=host.docker.internal`. Do **not** use
+  `127.0.0.1` — inside the container it points to the container itself. On Linux the hostname
+  is resolved via the compose `extra_hosts: host-gateway` entry.
+- **Standalone / cloud database**: put its real IP or hostname in `DB_HOST` and ensure
+  network reachability.
+- **Another container on the same compose network**: use its service name as `DB_HOST`.
+
+Account grants are a common pitfall. A local dev database often grants only
+`fcb@localhost` and `fcb@127.0.0.1`; when the container connects via `host.docker.internal`,
+MySQL sees the Docker gateway IP and reports `Access denied`. Add a grant (in production,
+narrow `%` to your container subnet, e.g. `'fcb'@'172.18.%'`):
+
+```sql
+CREATE USER IF NOT EXISTS 'fcb'@'%' IDENTIFIED BY 'your-db-password';
+GRANT ALL PRIVILEGES ON filecodebox.* TO 'fcb'@'%';
+FLUSH PRIVILEGES;
+```
+
+If you prefer `docker run`, the equivalent is:
 
 ```bash
 docker run -d --restart always -p 12345:12345 \
@@ -299,6 +329,9 @@ docker run -d --restart always -p 12345:12345 \
   -e DB_USER=fcb -e DB_PASSWORD=****** -e DB_NAME=filecodebox \
   --name filecodebox onlypeng/filecodebox:latest
 ```
+
+Existing data is preserved: startup only performs idempotent table creation and column
+additions; it never clears existing rows.
 
 ### Dialect differences
 

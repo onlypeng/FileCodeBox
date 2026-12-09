@@ -36,6 +36,22 @@ volumes:
     external: false
 ```
 
+### Using an existing database
+
+When MySQL is already running and you don't want a second container, use
+`docker-compose.existing-db.yml` from the repository root (application container only):
+
+```bash
+# Fill in JWT_SECRET / ENCRYPTION_KEY / DB_PASSWORD / DB_HOST etc. in a local .env
+docker compose -f docker-compose.existing-db.yml up -d
+```
+
+`DB_HOST` defaults to `host.docker.internal` (a database on the host machine); for a remote
+database use its real IP or hostname. Two caveats: `127.0.0.1` inside a container points to the
+container itself, not the host, and the database account must allow connections from the
+container's IP/range (local dev databases often only grant `localhost` / `127.0.0.1`). See
+[Using an existing database](./configuration.md#using-an-existing-database-app-container-only).
+
 ### Environment variables
 
 | Variable | Default | Description |
